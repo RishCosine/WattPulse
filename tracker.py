@@ -22,6 +22,7 @@ from db import (
     export_csv,
     export_full_backup_json,
     get_app_breakdown,
+    get_bucketed_series,
     get_daily_breakdown,
     get_latest_sample,
     get_recent_series,
@@ -184,6 +185,19 @@ def build_stats_payload(
     win_start = (now - timedelta(hours=rh)).timestamp()
     win_end = now.timestamp()
 
+    if rh <= 1.0:
+        chart_mode = "line"
+        series = get_recent_series(hours=rh, max_points=240)
+        buckets = []
+    else:
+        chart_mode = "bars"
+        bucket_min = 15 if rh <= 6.0 else (60 if rh <= 24.0 else 1440)
+        buckets = get_bucketed_series(rh, bucket_min)
+        for b in buckets:
+            b["cost"] = calculate_cost(b["kwh"], tariff_cfg, preset_override=preset)["cost"]
+            b["currency"] = tariff_cfg["currency"]
+        series = get_recent_series(hours=1.0, max_points=48)
+
     return {
         "now": now.isoformat(timespec="seconds"),
         "latest": latest,
@@ -214,8 +228,10 @@ def build_stats_payload(
         },
         "custom": custom_stats,
         "daily": daily,
+        "chart_mode": chart_mode,
         "series_window": {"hours": rh, "start_epoch": win_start, "end_epoch": win_end},
-        "series": get_recent_series(hours=rh, max_points=240),
+        "series_buckets": buckets,
+        "series": series,
     }
 
 

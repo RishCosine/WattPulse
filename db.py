@@ -772,6 +772,164 @@ def get_recent_series(hours: float = 24.0, max_points: int = 240, db_path: Path 
     ]
 
 
+def get_bucketed_series(hours: float, bucket_minutes: int, db_path: Path = DB_PATH) -> List[Dict[str, Any]]:
+    """Return uniform time-aligned buckets across [now - hours, now] for bar charts (6H/24H/7D)."""
+    now = datetime.now()
+    buckets: List[Dict[str, Any]] = []
+
+    if bucket_minutes == 1440:
+        # 7D: 7 local-midnight day buckets
+        days = max(1, int(round(hours / 24.0)))
+        today_mid = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        grid_start = today_mid - timedelta(days=days - 1)
+        day_keys = []
+        for i in range(days):
+            b_start = grid_start + timedelta(days=i)
+            b_end = b_start + timedelta(days=1)
+            key = b_start.strftime("%Y-%m-%d")
+            day_keys.append(key)
+            buckets.append({
+                "key": key,
+                "label": b_start.strftime("%b %d"),
+                "start_epoch": b_start.timestamp(),
+                "end_epoch": b_end.timestamp(),
+                "samples": 0,
+                "avg_wall_w": 0.0,
+                "avg_cpu_w": 0.0,
+                "avg_gpu_w": 0.0,
+                "peak_w": 0.0,
+                "kwh": 0.0,
+            })
+
+        with get_connection(db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    substr(ts, 1, 10) AS k,
+                    COUNT(*) AS cnt,
+                    AVG(wall_w) AS aw,
+                    AVG(cpu_w) AS ac,
+                    AVG(gpu_w) AS ag,
+                    MAX(wall_w) AS pw,
+                    SUM(wh) / 1000.0 AS kwh
+                FROM samples
+                WHERE epoch >= ?
+                GROUP BY k
+                """,
+                (grid_start.timestamp(),),
+            ).fetchall()
+
+        by_key = {r["k"]: r for r in rows}
+        for b in buckets:
+            r = by_key.get(b["key"])
+            if r:
+                b["samples"] = int(r["cnt"])
+                b["avg_wall_w"] = round(float(r["aw"] or 0.0), 1)
+                b["avg_cpu_w"] = round(float(r["ac"] or 0.0), 1)
+                b["avg_gpu_w"] = round(float(r["ag"] or 0.0), 1)
+                b["peak_w"] = round(float(r["pw"] or 0.0), 1)
+                b["kwh"] = round(float(r["kwh"] or 0.0), 4)
+        return buckets
+
+    if bucket_minutes == 60:
+        # 24H: 24 local clock-hour buckets
+        n_buckets = max(1, int(round(hours)))
+        cur_hour = now.replace(minute=0, second=0, microsecond=0)
+        grid_start = cur_hour - timedelta(hours=n_buckets - 1)
+        for i in range(n_buckets):
+            b_start = grid_start + timedelta(hours=i)
+            b_end = b_start + timedelta(hours=1)
+            buckets.append({
+                "key": b_start.strftime("%Y-%m-%dT%H"),
+                "label": b_start.strftime("%H:%M"),
+                "start_epoch": b_start.timestamp(),
+                "end_epoch": b_end.timestamp(),
+                "samples": 0,
+                "avg_wall_w": 0.0,
+                "avg_cpu_w": 0.0,
+                "avg_gpu_w": 0.0,
+                "peak_w": 0.0,
+                "kwh": 0.0,
+            })
+
+        with get_connection(db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    substr(ts, 1, 13) AS k,
+                    COUNT(*) AS cnt,
+                    AVG(wall_w) AS aw,
+                    AVG(cpu_w) AS ac,
+                    AVG(gpu_w) AS ag,
+                    MAX(wall_w) AS pw,
+                    SUM(wh) / 1000.0 AS kwh
+                FROM samples
+                WHERE epoch >= ?
+                GROUP BY k
+                """,
+                (grid_start.timestamp(),),
+            ).fetchall()
+
+        by_key = {r["k"]: r for r in rows}
+        for b in buckets:
+            r = by_key.get(b["key"])
+            if r:
+                b["samples"] = int(r["cnt"])
+                b["avg_wall_w"] = round(float(r["aw"] or 0.0), 1)
+                b["avg_cpu_w"] = round(float(r["ac"] or 0.0), 1)
+                b["avg_gpu_w"] = round(float(r["ag"] or 0.0), 1)
+                b["peak_w"] = round(float(r["pw"] or 0.0), 1)
+                b["kwh"] = round(float(r["kwh"] or 0.0), 4)
+        return buckets
+
+    # 15-min buckets (6H -> 24 buckets)
+    step_sec = bucket_minutes * 60
+    cur_slot_min = (now.minute // bucket_minutes) * bucket_minutes
+    cur_slot = now.replace(minute=cur_slot_min, second=0, microsecond=0)
+    n_buckets = max(1, int(round((hours * 60.0) / bucket_minutes)))
+    grid_start = cur_slot - timedelta(seconds=step_sec * (n_buckets - 1))
+    grid_start_ep = grid_start.timestamp()
+
+    agg = [{"cnt": 0, "wall": 0.0, "cpu": 0.0, "gpu": 0.0, "peak": 0.0, "wh": 0.0} for _ in range(n_buckets)]
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT epoch, cpu_w, gpu_w, wall_w, wh FROM samples WHERE epoch >= ? ORDER BY epoch ASC",
+            (grid_start_ep,),
+        ).fetchall()
+
+    for r in rows:
+        idx = int((float(r["epoch"]) - grid_start_ep) // step_sec)
+        if 0 <= idx < n_buckets:
+            a = agg[idx]
+            ww = float(r["wall_w"])
+            a["cnt"] += 1
+            a["wall"] += ww
+            a["cpu"] += float(r["cpu_w"])
+            a["gpu"] += float(r["gpu_w"])
+            if ww > a["peak"]:
+                a["peak"] = ww
+            a["wh"] += float(r["wh"])
+
+    for i in range(n_buckets):
+        b_start = grid_start + timedelta(seconds=step_sec * i)
+        b_end = b_start + timedelta(seconds=step_sec)
+        a = agg[i]
+        cnt = a["cnt"]
+        buckets.append({
+            "key": b_start.strftime("%Y-%m-%dT%H:%M"),
+            "label": b_start.strftime("%H:%M"),
+            "start_epoch": b_start.timestamp(),
+            "end_epoch": b_end.timestamp(),
+            "samples": cnt,
+            "avg_wall_w": round(a["wall"] / cnt, 1) if cnt else 0.0,
+            "avg_cpu_w": round(a["cpu"] / cnt, 1) if cnt else 0.0,
+            "avg_gpu_w": round(a["gpu"] / cnt, 1) if cnt else 0.0,
+            "peak_w": round(a["peak"], 1) if cnt else 0.0,
+            "kwh": round(a["wh"] / 1000.0, 4),
+        })
+    return buckets
+
+
 def export_csv(start_dt: Optional[datetime] = None, end_dt: Optional[datetime] = None, db_path: Path = DB_PATH) -> str:
     clauses = []
     params: List[Any] = []
