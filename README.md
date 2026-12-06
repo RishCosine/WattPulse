@@ -62,6 +62,14 @@ Switch between 16 built-in utility presets or define custom Flat, Time-of-Use, o
 
 ## Installation Guide
 
+### Video Installation Tutorial (37s)
+
+[![Watch WattPulse Installation Tutorial](docs/install-tutorial-thumb.png)](https://github.com/RishCosine/WattPulse/releases/download/v1.2.5/WattPulse-Install-Tutorial.mp4)
+
+> Click the preview above to watch or download **[`WattPulse-Install-Tutorial.mp4`](https://github.com/RishCosine/WattPulse/releases/download/v1.2.5/WattPulse-Install-Tutorial.mp4)** (37-second step-by-step installation walkthrough).
+
+---
+
 ### Prerequisites
 
 | Requirement | Notes |
