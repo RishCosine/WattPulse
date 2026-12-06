@@ -9,6 +9,7 @@
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)](https://www.python.org/downloads/)
 [![RAM Usage](https://img.shields.io/badge/RAM%20Usage-~16--20%20MB-10b981?style=flat-square)](#key-highlights)
 [![Latest Release](https://img.shields.io/badge/Download-WattPulse--Setup.exe-22c55e?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
+[![License](https://img.shields.io/badge/License-Source--Available%20(Non--Commercial)-f59e0b?style=flat-square)](LICENSE)
 
 [Download](https://github.com/RishCosine/WattPulse/releases/latest) • [Installation](#installation-guide) • [Screenshots](#screenshots) • [Tariffs & Calibration](#how-wattage--cost-are-calculated) • [Data Safety](#data-backup-import--export) • [Support](#feedback-about-the-developer--support)
 
@@ -198,4 +199,20 @@ python tracker.py report --preset my_tnb_tou --start 2026-12-01 --end 2026-12-31
   - **PayPal (Scan QR):**
 
     <img src="assets/paypal-qr.jpg" alt="Donate via PayPal QR" width="180" />
+
+---
+
+## License, Copyright & Download Verification
+
+Copyright © 2026 **Farish Syahmi (RishCosine)**. All Rights Reserved.
+
+- **License:** [LICENSE](LICENSE) *(Source-Available Non-Commercial License — free for personal use; copying, cloning, rebranding, or commercial redistribution without written permission is prohibited)*
+- **Authorship & Third-Party Attribution:** [NOTICE](NOTICE)
+- **Official Releases & Security Policy:** [SECURITY.md](SECURITY.md)
+
+Every official release includes **`SHA256SUMS.txt`** so you can verify your download has not been tampered with or mirrored:
+
+```powershell
+Get-FileHash .\WattPulse-Setup.exe -Algorithm SHA256
+```
 

@@ -1,0 +1,17 @@
+WattPulse — Authorship & Third-Party Notices
+
+Copyright (c) 2026 Farish Syahmi (RishCosine). All Rights Reserved.
+Developer: Farish Syahmi — Selangor, Malaysia
+Contact:   farishsyahmi2004@gmail.com
+Official:  https://github.com/RishCosine/WattPulse
+
+Every official WattPulse binary displays:
+  - Product Name: WattPulse
+  - Publisher / Company: RishCosine
+
+Third-Party Components Used (Respectively Licensed by Their Authors):
+  - LibreHardwareMonitor / PawnIO driver — used externally via system install
+    for CPU RAPL sensor reading (MPL-2.0 / respective upstream licenses).
+  - Microsoft Edge WebView2 SDK (Microsoft.Web.WebView2) — used to host the
+    standalone desktop window (Microsoft Software License Terms).
+  - Python 3 Standard Library — runtime environment (PSF License).

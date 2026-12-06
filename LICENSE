@@ -1,0 +1,43 @@
+WattPulse Source-Available Non-Commercial License
+
+Copyright (c) 2026 Farish Syahmi (RishCosine). All Rights Reserved.
+Official Repository: https://github.com/RishCosine/WattPulse
+
+1. OWNERSHIP
+The WattPulse software, source code, dashboard UI, installer wizards, icons,
+documentation, screenshots, and promotional assets ("the Software") are the
+exclusive intellectual property of Farish Syahmi ("RishCosine").
+
+2. PERMITTED USE (PERSONAL & NON-COMMERCIAL ONLY)
+You are granted a limited, non-exclusive, revocable, non-transferable license to:
+  (a) Download, install, and run the Software free of charge on your personal
+      computer(s) strictly for your own personal, non-commercial use.
+  (b) Read and inspect the source code locally for personal learning or
+      security auditing.
+
+3. PROHIBITED ACTIONS (ALL OTHER RIGHTS RESERVED)
+Without prior explicit written permission from Farish Syahmi, you may NOT:
+  (a) Copy, reproduce, republish, mirror, upload, or redistribute the Software
+      (in source or compiled binary form) on any website, repository, or app store.
+  (b) Sell, resell, rent, lease, sublicense, bundle inside paid software, or
+      otherwise monetize or use the Software for commercial purposes.
+  (c) Create, publish, or distribute forks, clones, modified versions, or
+      derivative works based on the Software, its UI, or its installer.
+  (d) Remove, obscure, or alter any copyright notice, publisher metadata
+      ("RishCosine"), attribution, or license terms contained in the Software.
+
+4. TRADEMARK & BRAND RESERVATION
+"WattPulse", "RishCosine", the WattPulse lightning icon, and associated visual
+branding are reserved exclusively to Farish Syahmi and may not be used to
+endorse or promote third-party or modified builds without written consent.
+
+5. COMMERCIAL LICENSING & PERMISSIONS
+To request permission for redistribution, enterprise/commercial deployment, or
+licensing inquiries, contact: farishsyahmi2004@gmail.com
+
+6. NO WARRANTY & LIMITATION OF LIABILITY
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY
+ARISING FROM THE USE OF OR INABILITY TO USE THE SOFTWARE.

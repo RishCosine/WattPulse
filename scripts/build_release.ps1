@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Path $stageDir, "$stageDir\bin", "$stageDir\web", 
 
 $rootFiles = @(
     "tracker.py", "collector.py", "db.py", "tariff.py", "tnb_tariff.py",
-    "process_monitor.py", "config.json", "README.md",
+    "process_monitor.py", "config.json", "README.md", "LICENSE", "NOTICE", "SECURITY.md",
     "Install-WattPulse.bat", "Uninstall-WattPulse.bat"
 )
 foreach ($f in $rootFiles) {
@@ -104,3 +104,15 @@ if ($env:SIGN_CERT_PFX -and (Test-Path $env:SIGN_CERT_PFX)) {
         Write-Warning "SIGN_CERT_PFX is set but signtool.exe was not found."
     }
 }
+
+# Generate SHA-256 checksum manifest for release verification
+$checksumPath = Join-Path $distDir "SHA256SUMS.txt"
+$hashLines = @()
+foreach ($artifact in @($setupExe, $zipPath)) {
+    if (Test-Path $artifact) {
+        $h = (Get-FileHash -Path $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+        $hashLines += "$h  $(Split-Path -Leaf $artifact)"
+    }
+}
+Set-Content -Path $checksumPath -Value $hashLines -Encoding ASCII
+Write-Output "Created SHA-256 checksums: $checksumPath"

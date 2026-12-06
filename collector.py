@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Farish Syahmi (RishCosine). All Rights Reserved.
+# Licensed under the WattPulse Source-Available Non-Commercial License (see LICENSE).
+# Official repository: https://github.com/RishCosine/WattPulse
+
 import json
 import os
 import subprocess

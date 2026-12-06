@@ -34,7 +34,7 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Path dist\WattPulse\bin, dist\WattPulse\web, dist\WattPulse\scripts, dist\WattPulse\assets -Force | Out-Null
-          Copy-Item *.py, config.json, README.md, Install-WattPulse.bat, Uninstall-WattPulse.bat dist\WattPulse\
+          Copy-Item *.py, config.json, README.md, LICENSE, NOTICE, SECURITY.md, Install-WattPulse.bat, Uninstall-WattPulse.bat dist\WattPulse\
           Copy-Item web\index.html dist\WattPulse\web\
           Copy-Item scripts\*.ps1, scripts\*.cs, scripts\*.manifest dist\WattPulse\scripts\
           Copy-Item assets\wattpulse.ico, assets\paypal-qr.jpg dist\WattPulse\assets\
@@ -53,9 +53,16 @@ jobs:
             /out:dist\WattPulse-Setup.exe `
             scripts\WattPulseSetup.cs
 
+          $lines = @(
+            "$((Get-FileHash dist\WattPulse-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant())  WattPulse-Setup.exe",
+            "$((Get-FileHash dist\WattPulse-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant())  WattPulse-Windows-x64.zip"
+          )
+          Set-Content -Path dist\SHA256SUMS.txt -Value $lines -Encoding ASCII
+
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/WattPulse-Setup.exe
             dist/WattPulse-Windows-x64.zip
+            dist/SHA256SUMS.txt
