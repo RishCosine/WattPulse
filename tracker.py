@@ -116,7 +116,7 @@ def build_stats_payload(
     preset: str = "",
     start_str: str = "",
     end_str: str = "",
-    range_hours: int = 24,
+    range_hours: float = 24.0,
 ) -> Dict[str, Any]:
     tariff_cfg = resolve_tariff(config.get("tariff", {}), preset_override=preset)
     peak_s = int(tariff_cfg.get("peak_start_hour", 14))
@@ -180,6 +180,10 @@ def build_stats_payload(
 
     backups = list_backups()
 
+    rh = max(0.25, min(168.0, float(range_hours)))
+    win_start = (now - timedelta(hours=rh)).timestamp()
+    win_end = now.timestamp()
+
     return {
         "now": now.isoformat(timespec="seconds"),
         "latest": latest,
@@ -210,7 +214,8 @@ def build_stats_payload(
         },
         "custom": custom_stats,
         "daily": daily,
-        "series": get_recent_series(hours=max(1, min(168, int(range_hours))), max_points=240),
+        "series_window": {"hours": rh, "start_epoch": win_start, "end_epoch": win_end},
+        "series": get_recent_series(hours=rh, max_points=240),
     }
 
 
@@ -219,6 +224,7 @@ def build_apps_payload(
     collector: Optional[PowerCollector],
     period: str = "today",
     category: str = "",
+    sort_by: str = "cost",
     preset: str = "",
     start_str: str = "",
     end_str: str = "",
@@ -227,7 +233,7 @@ def build_apps_payload(
     rate_info = calculate_cost(1.0, tariff_cfg, preset_override=preset)
     s_dt, e_dt = _resolve_period_bounds(period, start_str, end_str)
 
-    historical = get_app_breakdown(start_dt=s_dt, end_dt=e_dt, category=category, limit=40)
+    historical = get_app_breakdown(start_dt=s_dt, end_dt=e_dt, category=category, sort_by=sort_by, limit=40)
     for item in historical:
         c = calculate_cost(item["wall_kwh"], tariff_cfg, preset_override=preset)
         item["cost"] = c["cost"]
@@ -341,9 +347,9 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                 start_str = qs.get("start", [""])[0]
                 end_str = qs.get("end", [""])[0]
                 try:
-                    range_hours = int(qs.get("range_hours", ["24"])[0])
+                    range_hours = float(qs.get("range_hours", ["24"])[0])
                 except ValueError:
-                    range_hours = 24
+                    range_hours = 24.0
                 try:
                     payload = build_stats_payload(
                         config_ref["data"], collector, preset=preset,
@@ -361,6 +367,7 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                         collector,
                         period=qs.get("period", ["today"])[0],
                         category=qs.get("category", [""])[0],
+                        sort_by=qs.get("sort", ["cost"])[0],
                         preset=qs.get("preset", [""])[0],
                         start_str=qs.get("start", [""])[0],
                         end_str=qs.get("end", [""])[0],

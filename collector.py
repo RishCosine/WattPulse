@@ -219,6 +219,12 @@ class PowerCollector:
                 )
 
             now_dt = datetime.now()
+            now_epoch = now_dt.timestamp()
+            now_iso = now_dt.isoformat(timespec="seconds")
+            for a in apps:
+                a["last_seen_epoch"] = now_epoch
+                a["last_seen_ts"] = now_iso
+
             insert_sample_and_apps(
                 ts=now_dt,
                 interval_s=elapsed,

@@ -667,8 +667,12 @@
 
           <div class="section">
             <div class="section-header">
-              <h2>Wattage Telemetry</h2>
+              <div>
+                <h2>Wattage Telemetry</h2>
+                <div class="card-sub" id="chartSummary">Loading telemetry window...</div>
+              </div>
               <div class="seg-group" id="rangeGroup">
+                <button class="seg-btn" data-hours="0.25">15M</button>
                 <button class="seg-btn" data-hours="1">1H</button>
                 <button class="seg-btn" data-hours="6">6H</button>
                 <button class="seg-btn active" data-hours="24">24H</button>
@@ -732,10 +736,12 @@
               <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
                 <input type="text" id="appSearch" placeholder="Search app or game..." style="width:170px;" />
                 <select id="appSort">
-                  <option value="wall">Sort: Watts</option>
-                  <option value="cpu">Sort: CPU %</option>
-                  <option value="gpu">Sort: GPU %</option>
-                  <option value="name">Sort: Name</option>
+                  <option value="cost">Sort: Highest Cost</option>
+                  <option value="recent">Sort: Most Recent</option>
+                  <option value="gpu">Sort: Highest GPU Usage</option>
+                  <option value="cpu">Sort: Highest CPU Usage</option>
+                  <option value="peak">Sort: Peak Watts</option>
+                  <option value="name">Sort: Name (A–Z)</option>
                 </select>
                 <div class="seg-group" id="catFilterGroup">
                   <button class="seg-btn active" data-cat="">All</button>
@@ -789,7 +795,10 @@
                   <tr>
                     <th>Application</th>
                     <th>Category</th>
+                    <th>Last Active</th>
                     <th class="num">Active Time</th>
+                    <th class="num">Avg CPU</th>
+                    <th class="num">Avg GPU</th>
                     <th class="num">Avg Wall</th>
                     <th class="num">Peak</th>
                     <th class="num">Share</th>
@@ -798,7 +807,7 @@
                   </tr>
                 </thead>
                 <tbody id="histAppsBody">
-                  <tr><td colspan="8" style="color:var(--muted)">Collecting hourly rollups...</td></tr>
+                  <tr><td colspan="11" style="color:var(--muted)">Collecting hourly rollups...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1042,6 +1051,7 @@
     let presetsCatalog = [];
     let settingsInitialized = false;
     let chartPoints = [];
+    let chartWindow = null;
     let latestStats = null;
     let latestAppsCache = [];
     let currentUi = { scale: 100, width: "default", theme: "obsidian", sidebar_collapsed: false };
@@ -1209,10 +1219,35 @@
       svg.innerHTML = `<polyline fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />`;
     }
 
-    // --- Main Chart with Dashed Grid & Optional Ceiling Line ---
+    // --- Main Chart with Real Epoch Time-Axis, Gap Splitting & Ceiling Line ---
     let chartMeta = null;
-    function drawChart(series) {
+    function fmtAxisTime(epochSec, spanHours) {
+      const d = new Date(epochSec * 1000);
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      if (spanHours > 24) {
+        return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${hh}:${mm}`;
+      }
+      return `${hh}:${mm}`;
+    }
+
+    function drawChart(series, win, hoverX = null) {
       chartPoints = series || [];
+      if (win) chartWindow = win;
+
+      const sumEl = document.getElementById("chartSummary");
+      const labelMap = { 0.25: "15M", 1: "1H", 6: "6H", 24: "24H", 168: "7D" };
+      const winLabel = labelMap[rangeHours] || `${rangeHours}H`;
+      if (sumEl) {
+        if (chartPoints.length > 0) {
+          const avg = chartPoints.reduce((s, p) => s + p.wall_w, 0) / chartPoints.length;
+          const peak = Math.max(...chartPoints.map(p => p.wall_w));
+          sumEl.textContent = `Window: ${winLabel} • ${chartPoints.length} samples • Avg ${avg.toFixed(1)} W • Peak ${peak.toFixed(1)} W`;
+        } else {
+          sumEl.textContent = `Window: ${winLabel} • Waiting for samples`;
+        }
+      }
+
       const canvas = document.getElementById("wattChart");
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
@@ -1230,18 +1265,27 @@
       if (chartPoints.length < 2) {
         ctx.fillStyle = "#8b95a5";
         ctx.font = "13px sans-serif";
-        ctx.fillText("Collecting samples... chart appears after 2 readings.", 14, h / 2);
+        ctx.fillText(`Collecting samples in ${winLabel} window...`, 14, h / 2);
         chartMeta = null;
         return;
       }
 
+      const nowSec = Date.now() / 1000;
+      const winEnd = chartWindow?.end_epoch || chartPoints[chartPoints.length - 1].epoch || nowSec;
+      const winStart = chartWindow?.start_epoch || (winEnd - rangeHours * 3600);
+      const spanSec = Math.max(60, winEnd - winStart);
+      const gapThreshold = Math.max(90, spanSec * 0.04);
+
       const ceiling = Number(latestStats?.budget?.watt_ceiling || 0);
-      const pad = { top: 14, right: 14, bottom: 26, left: 46 };
+      const pad = { top: 14, right: 16, bottom: 26, left: 46 };
       const plotW = w - pad.left - pad.right;
       const plotH = h - pad.top - pad.bottom;
       const dataMax = Math.max(100, ...chartPoints.map(p => p.wall_w));
       const maxW = Math.max(dataMax, ceiling > 0 ? ceiling * 1.08 : 0) * 1.1;
-      chartMeta = { pad, plotW, plotH, maxW };
+      chartMeta = { pad, plotW, plotH, maxW, winStart, winEnd, spanSec };
+
+      const xFor = ep => pad.left + Math.max(0, Math.min(1, (ep - winStart) / spanSec)) * plotW;
+      const yFor = val => pad.top + plotH - (val / maxW) * plotH;
 
       // Ultra-subtle dashed gridlines
       ctx.save();
@@ -1260,7 +1304,7 @@
 
       // Reference Watt Ceiling line
       if (ceiling > 0 && ceiling < maxW) {
-        const cy = pad.top + plotH - (ceiling / maxW) * plotH;
+        const cy = yFor(ceiling);
         ctx.save();
         ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
         ctx.setLineDash([6, 4]);
@@ -1271,37 +1315,78 @@
         ctx.restore();
       }
 
-      // Smooth area fill under wall_w
-      ctx.beginPath();
-      chartPoints.forEach((pt, idx) => {
-        const x = pad.left + (idx / (chartPoints.length - 1)) * plotW;
-        const y = pad.top + plotH - (pt.wall_w / maxW) * plotH;
-        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.lineTo(pad.left + plotW, pad.top + plotH);
-      ctx.lineTo(pad.left, pad.top + plotH);
-      ctx.closePath();
-      ctx.fillStyle = "rgba(56, 189, 248, 0.10)";
-      ctx.fill();
+      // Split into contiguous segments whenever offline/sleep gap exceeds threshold
+      const segments = [];
+      let curSeg = [chartPoints[0]];
+      for (let i = 1; i < chartPoints.length; i++) {
+        const prevEp = chartPoints[i - 1].epoch || (Date.parse(chartPoints[i - 1].ts) / 1000);
+        const curEp = chartPoints[i].epoch || (Date.parse(chartPoints[i].ts) / 1000);
+        if ((curEp - prevEp) > gapThreshold) {
+          segments.push(curSeg);
+          curSeg = [];
+        }
+        curSeg.push(chartPoints[i]);
+      }
+      if (curSeg.length) segments.push(curSeg);
 
-      function plotLine(key, color, lw) {
-        ctx.strokeStyle = color; ctx.lineWidth = lw;
+      segments.forEach(seg => {
+        if (seg.length < 2) return;
         ctx.beginPath();
-        chartPoints.forEach((pt, idx) => {
-          const x = pad.left + (idx / (chartPoints.length - 1)) * plotW;
-          const y = pad.top + plotH - (pt[key] / maxW) * plotH;
+        seg.forEach((pt, idx) => {
+          const ep = pt.epoch || (Date.parse(pt.ts) / 1000);
+          const x = xFor(ep), y = yFor(pt.wall_w);
           if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         });
-        ctx.stroke();
-      }
-      plotLine("cpu_w", "#a78bfa", 1.4);
-      plotLine("gpu_w", "#f59e0b", 1.4);
-      plotLine("wall_w", "#38bdf8", 2.1);
+        const lastEp = seg[seg.length - 1].epoch || (Date.parse(seg[seg.length - 1].ts) / 1000);
+        const firstEp = seg[0].epoch || (Date.parse(seg[0].ts) / 1000);
+        ctx.lineTo(xFor(lastEp), pad.top + plotH);
+        ctx.lineTo(xFor(firstEp), pad.top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(56, 189, 248, 0.11)";
+        ctx.fill();
+      });
 
+      function plotSegLine(key, color, lw) {
+        ctx.strokeStyle = color; ctx.lineWidth = lw;
+        segments.forEach(seg => {
+          if (seg.length === 1) {
+            const ep = seg[0].epoch || (Date.parse(seg[0].ts) / 1000);
+            ctx.fillStyle = color;
+            ctx.beginPath(); ctx.arc(xFor(ep), yFor(seg[0][key]), lw, 0, Math.PI * 2); ctx.fill();
+            return;
+          }
+          ctx.beginPath();
+          seg.forEach((pt, idx) => {
+            const ep = pt.epoch || (Date.parse(pt.ts) / 1000);
+            const x = xFor(ep), y = yFor(pt[key]);
+            if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        });
+      }
+      plotSegLine("cpu_w", "#a78bfa", 1.4);
+      plotSegLine("gpu_w", "#f59e0b", 1.4);
+      plotSegLine("wall_w", "#38bdf8", 2.1);
+
+      // X-axis evenly spaced time ticks across the true selected window
       ctx.fillStyle = "#8b95a5";
       ctx.font = "11px sans-serif";
-      ctx.fillText(chartPoints[0].ts.slice(5, 16).replace("T", " "), pad.left, h - 6);
-      ctx.fillText(chartPoints[chartPoints.length - 1].ts.slice(5, 16).replace("T", " "), w - pad.right - 72, h - 6);
+      const ticks = 4;
+      for (let i = 0; i <= ticks; i++) {
+        const ep = winStart + (spanSec * i) / ticks;
+        const label = fmtAxisTime(ep, rangeHours);
+        const tx = pad.left + (plotW * i) / ticks;
+        const offset = i === 0 ? 0 : (i === ticks ? -ctx.measureText(label).width : -ctx.measureText(label).width / 2);
+        ctx.fillText(label, tx + offset, h - 6);
+      }
+
+      if (hoverX !== null) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.22)";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(hoverX, pad.top); ctx.lineTo(hoverX, pad.top + plotH); ctx.stroke();
+        ctx.restore();
+      }
     }
 
     const canvasEl = document.getElementById("wattChart");
@@ -1311,18 +1396,33 @@
       const rect = canvasEl.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const frac = Math.max(0, Math.min(1, (x - chartMeta.pad.left) / chartMeta.plotW));
-      const pt = chartPoints[Math.round(frac * (chartPoints.length - 1))];
-      if (!pt) return;
+      const targetEp = chartMeta.winStart + frac * chartMeta.spanSec;
+
+      let best = chartPoints[0];
+      let bestDist = Infinity;
+      for (const pt of chartPoints) {
+        const ep = pt.epoch || (Date.parse(pt.ts) / 1000);
+        const d = Math.abs(ep - targetEp);
+        if (d < bestDist) { bestDist = d; best = pt; }
+      }
+      if (!best) return;
+      const bestEp = best.epoch || (Date.parse(best.ts) / 1000);
+      const snapX = chartMeta.pad.left + Math.max(0, Math.min(1, (bestEp - chartMeta.winStart) / chartMeta.spanSec)) * chartMeta.plotW;
+      drawChart(chartPoints, chartWindow, snapX);
+
       tooltipEl.innerHTML =
-        `<div style="color:#8b95a5;margin-bottom:2px">${pt.ts.replace("T", " ")}</div>` +
-        `<div style="color:#38bdf8">Wall: <b>${pt.wall_w.toFixed(1)} W</b></div>` +
-        `<div style="color:#f59e0b">GPU: ${pt.gpu_w.toFixed(1)} W</div>` +
-        `<div style="color:#a78bfa">CPU: ${pt.cpu_w.toFixed(1)} W</div>`;
+        `<div style="color:#8b95a5;margin-bottom:2px">${best.ts.replace("T", " ")}</div>` +
+        `<div style="color:#38bdf8">Wall: <b>${best.wall_w.toFixed(1)} W</b></div>` +
+        `<div style="color:#f59e0b">GPU: ${best.gpu_w.toFixed(1)} W</div>` +
+        `<div style="color:#a78bfa">CPU: ${best.cpu_w.toFixed(1)} W</div>`;
       tooltipEl.style.display = "block";
-      tooltipEl.style.left = Math.min(rect.width - 145, Math.max(10, x + 12)) + "px";
+      tooltipEl.style.left = Math.min(rect.width - 150, Math.max(10, snapX + 12)) + "px";
       tooltipEl.style.top = "10px";
     });
-    canvasEl.addEventListener("mouseleave", () => { tooltipEl.style.display = "none"; });
+    canvasEl.addEventListener("mouseleave", () => {
+      tooltipEl.style.display = "none";
+      if (activeView === "overview") drawChart(chartPoints, chartWindow, null);
+    });
 
     // --- Segmented Controls ---
     document.querySelectorAll("#rangeGroup .seg-btn").forEach(btn => {
@@ -1695,11 +1795,20 @@
           `WAL SQLite • ${data.backups_summary?.count ?? 0} backups<br/>` +
           `RAM: ${h.total_ram_mb ?? "--"} MB • ${h.sample_count ?? 0} pts`;
 
-        if (activeView === "overview") drawChart(data.series);
-        else chartPoints = data.series || [];
+        if (activeView === "overview") drawChart(data.series, data.series_window);
+        else { chartPoints = data.series || []; chartWindow = data.series_window || null; }
       } catch (err) {
         console.error(err);
       }
+    }
+
+    function fmtLastSeen(epochSec, tsStr) {
+      if (!epochSec) return "--";
+      const diff = Math.max(0, (Date.now() / 1000) - epochSec);
+      if (diff < 90) return "Just now";
+      if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+      if (diff < 86400) return tsStr ? tsStr.slice(11, 16) : `${Math.floor(diff / 3600)}h ago`;
+      return tsStr ? tsStr.slice(5, 16).replace("T", " ") : "--";
     }
 
     function renderLiveAppsTable(cur) {
@@ -1708,8 +1817,9 @@
       let rows = [...latestAppsCache];
       if (q) rows = rows.filter(a => a.app_name.toLowerCase().includes(q) || a.category.toLowerCase().includes(q));
       rows.sort((a, b) => {
-        if (sortBy === "cpu") return b.cpu_pct - a.cpu_pct;
-        if (sortBy === "gpu") return b.gpu_pct - a.gpu_pct;
+        if (sortBy === "cpu") return (b.cpu_pct - a.cpu_pct) || (b.cpu_w - a.cpu_w);
+        if (sortBy === "gpu") return (b.gpu_pct - a.gpu_pct) || (b.gpu_w - a.gpu_w);
+        if (sortBy === "recent") return ((b.last_seen_epoch || 0) - (a.last_seen_epoch || 0)) || (b.wall_w - a.wall_w);
         if (sortBy === "name") return a.app_name.localeCompare(b.app_name);
         return b.wall_w - a.wall_w;
       });
@@ -1733,8 +1843,10 @@
     }
 
     async function fetchApps() {
+      const sortBy = document.getElementById("appSort").value;
       const params = new URLSearchParams();
       params.set("period", appPeriod);
+      params.set("sort", sortBy);
       if (appCategory) params.set("category", appCategory);
       try {
         const res = await fetch("/api/apps?" + params.toString());
@@ -1745,17 +1857,20 @@
 
         const q = (document.getElementById("appSearch").value || "").trim().toLowerCase();
         let hist = data.historical || [];
-        if (q) hist = hist.filter(a => a.app_name.toLowerCase().includes(q));
+        if (q) hist = hist.filter(a => a.app_name.toLowerCase().includes(q) || a.category.toLowerCase().includes(q));
         const histBody = document.getElementById("histAppsBody");
         if (!hist.length) {
-          histBody.innerHTML = `<tr><td colspan="8" style="color:var(--muted)">No historical app data for this filter yet.</td></tr>`;
+          histBody.innerHTML = `<tr><td colspan="11" style="color:var(--muted)">No historical app data for this filter yet.</td></tr>`;
           return;
         }
         histBody.innerHTML = hist.map(a => `
           <tr>
             <td><strong>${a.app_name}</strong></td>
             <td><span class="cat-badge cat-${a.category}">${a.category}</span></td>
+            <td style="color:var(--muted)">${fmtLastSeen(a.last_seen_epoch, a.last_seen_ts)}</td>
             <td class="num">${a.tracked_hours.toFixed(2)} h</td>
+            <td class="num" style="color:var(--purple)">${Number(a.avg_cpu_w || 0).toFixed(1)} W</td>
+            <td class="num" style="color:var(--amber)">${Number(a.avg_gpu_w || 0).toFixed(1)} W</td>
             <td class="num">${a.avg_wall_w.toFixed(1)} W</td>
             <td class="num">${a.peak_w.toFixed(1)} W</td>
             <td class="num"><span class="share-bar-bg"><span class="share-bar-fill" style="width:${Math.min(100, a.share_pct)}%"></span></span>${a.share_pct.toFixed(1)}%</td>
@@ -1767,7 +1882,7 @@
     }
 
     document.getElementById("appSearch").addEventListener("input", () => fetchApps());
-    document.getElementById("appSort").addEventListener("change", () => renderLiveAppsTable(latestStats?.tariff?.currency || "RM"));
+    document.getElementById("appSort").addEventListener("change", () => fetchApps());
     document.getElementById("calcRangeBtn").addEventListener("click", fetchStats);
     window.addEventListener("resize", () => { if (activeView === "overview") drawChart(chartPoints); });
 

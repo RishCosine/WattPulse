@@ -56,10 +56,18 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             gpu_wh REAL NOT NULL DEFAULT 0,
             wall_wh REAL NOT NULL DEFAULT 0,
             peak_w REAL NOT NULL DEFAULT 0,
+            last_seen_epoch REAL NOT NULL DEFAULT 0,
+            last_seen_ts TEXT NOT NULL DEFAULT '',
             PRIMARY KEY (hour_bucket, app_name)
         );
         """
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(app_hourly)").fetchall()}
+    if "last_seen_epoch" not in cols:
+        conn.execute("ALTER TABLE app_hourly ADD COLUMN last_seen_epoch REAL NOT NULL DEFAULT 0")
+    if "last_seen_ts" not in cols:
+        conn.execute("ALTER TABLE app_hourly ADD COLUMN last_seen_ts TEXT NOT NULL DEFAULT ''")
+    conn.execute("UPDATE app_hourly SET last_seen_epoch = epoch_hour, last_seen_ts = hour_bucket WHERE last_seen_epoch = 0")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_app_hourly_epoch ON app_hourly(epoch_hour);")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_app_hourly_cat ON app_hourly(category);")
 
@@ -257,7 +265,7 @@ def export_full_backup_json(config: Dict[str, Any], db_path: Path = DB_PATH) -> 
         app_hourly = [
             dict(r)
             for r in conn.execute(
-                "SELECT hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w FROM app_hourly ORDER BY epoch_hour ASC"
+                "SELECT hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w, last_seen_epoch, last_seen_ts FROM app_hourly ORDER BY epoch_hour ASC"
             ).fetchall()
         ]
 
@@ -327,6 +335,8 @@ def _merge_or_replace_rows(
             float(a.get("gpu_wh", 0.0)),
             float(a.get("wall_wh", 0.0)),
             float(a.get("peak_w", 0.0)),
+            float(a.get("last_seen_epoch") or a["epoch_hour"]),
+            str(a.get("last_seen_ts") or a["hour_bucket"]),
         )
         for a in app_hourly
     ]
@@ -334,15 +344,20 @@ def _merge_or_replace_rows(
     if app_batch:
         conn.executemany(
             """
-            INSERT INTO app_hourly (hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO app_hourly (hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w, last_seen_epoch, last_seen_ts)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(hour_bucket, app_name) DO UPDATE SET
                 category = excluded.category,
                 tracked_s = MAX(app_hourly.tracked_s, excluded.tracked_s),
                 cpu_wh = MAX(app_hourly.cpu_wh, excluded.cpu_wh),
                 gpu_wh = MAX(app_hourly.gpu_wh, excluded.gpu_wh),
                 wall_wh = MAX(app_hourly.wall_wh, excluded.wall_wh),
-                peak_w = MAX(app_hourly.peak_w, excluded.peak_w)
+                peak_w = MAX(app_hourly.peak_w, excluded.peak_w),
+                last_seen_epoch = MAX(app_hourly.last_seen_epoch, excluded.last_seen_epoch),
+                last_seen_ts = CASE
+                    WHEN excluded.last_seen_epoch >= app_hourly.last_seen_epoch THEN excluded.last_seen_ts
+                    ELSE app_hourly.last_seen_ts
+                END
             """,
             app_batch,
         )
@@ -420,16 +435,17 @@ def import_backup_db(raw_bytes: bytes, mode: str = "merge", db_path: Path = DB_P
                     "SELECT ts, epoch, interval_s, cpu_w, gpu_w, overhead_w, wall_w, wh, gpu_util, gpu_pstate FROM samples"
                 ).fetchall()
             ]
-            app_hourly = (
-                [
+            if "app_hourly" in tables:
+                app_cols = {r[1] for r in src_conn.execute("PRAGMA table_info(app_hourly)").fetchall()}
+                sel_extra = ", last_seen_epoch, last_seen_ts" if "last_seen_epoch" in app_cols else ""
+                app_hourly = [
                     dict(r)
                     for r in src_conn.execute(
-                        "SELECT hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w FROM app_hourly"
+                        f"SELECT hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w{sel_extra} FROM app_hourly"
                     ).fetchall()
                 ]
-                if "app_hourly" in tables
-                else []
-            )
+            else:
+                app_hourly = []
         finally:
             src_conn.close()
 
@@ -486,15 +502,20 @@ def insert_sample_and_apps(
         if apps:
             conn.executemany(
                 """
-                INSERT INTO app_hourly (hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO app_hourly (hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w, last_seen_epoch, last_seen_ts)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(hour_bucket, app_name) DO UPDATE SET
                     category = excluded.category,
                     tracked_s = app_hourly.tracked_s + excluded.tracked_s,
                     cpu_wh = app_hourly.cpu_wh + excluded.cpu_wh,
                     gpu_wh = app_hourly.gpu_wh + excluded.gpu_wh,
                     wall_wh = app_hourly.wall_wh + excluded.wall_wh,
-                    peak_w = MAX(app_hourly.peak_w, excluded.peak_w)
+                    peak_w = MAX(app_hourly.peak_w, excluded.peak_w),
+                    last_seen_epoch = MAX(app_hourly.last_seen_epoch, excluded.last_seen_epoch),
+                    last_seen_ts = CASE
+                        WHEN excluded.last_seen_epoch >= app_hourly.last_seen_epoch THEN excluded.last_seen_ts
+                        ELSE app_hourly.last_seen_ts
+                    END
                 """,
                 [
                     (
@@ -507,6 +528,8 @@ def insert_sample_and_apps(
                         round(a["gpu_w"] * hr_factor, 6),
                         round(a["wall_w"] * hr_factor, 6),
                         round(a["wall_w"], 2),
+                        epoch,
+                        ts_str,
                     )
                     for a in apps[:25]
                 ],
@@ -632,7 +655,8 @@ def get_app_breakdown(
     start_dt: Optional[datetime] = None,
     end_dt: Optional[datetime] = None,
     category: str = "",
-    limit: int = 30,
+    sort_by: str = "cost",
+    limit: int = 40,
     db_path: Path = DB_PATH,
 ) -> List[Dict[str, Any]]:
     clauses = []
@@ -647,6 +671,17 @@ def get_app_breakdown(
         clauses.append("LOWER(category) = LOWER(?)")
         params.append(category)
 
+    order_map = {
+        "cost": "wall_kwh DESC",
+        "wall": "wall_kwh DESC",
+        "recent": "last_seen_epoch DESC, wall_kwh DESC",
+        "gpu": "gpu_kwh DESC, wall_kwh DESC",
+        "cpu": "cpu_kwh DESC, wall_kwh DESC",
+        "peak": "peak_w DESC, wall_kwh DESC",
+        "name": "LOWER(app_name) ASC",
+    }
+    order_sql = order_map.get(sort_by, "wall_kwh DESC")
+
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with get_connection(db_path) as conn:
         rows = conn.execute(
@@ -658,11 +693,13 @@ def get_app_breakdown(
                 SUM(cpu_wh) / 1000.0 AS cpu_kwh,
                 SUM(gpu_wh) / 1000.0 AS gpu_kwh,
                 SUM(wall_wh) / 1000.0 AS wall_kwh,
-                MAX(peak_w) AS peak_w
+                MAX(peak_w) AS peak_w,
+                MAX(last_seen_epoch) AS last_seen_epoch,
+                MAX(last_seen_ts) AS last_seen_ts
             FROM app_hourly
             {where_sql}
             GROUP BY app_name
-            ORDER BY wall_kwh DESC
+            ORDER BY {order_sql}
             LIMIT ?
             """,
             params + [int(limit)],
@@ -677,30 +714,38 @@ def get_app_breakdown(
     results: List[Dict[str, Any]] = []
     for r in rows:
         hrs = float(r["tracked_hours"] or 0.0)
+        cpu_kwh = float(r["cpu_kwh"] or 0.0)
+        gpu_kwh = float(r["gpu_kwh"] or 0.0)
         wall_kwh = float(r["wall_kwh"] or 0.0)
         avg_w = (wall_kwh * 1000.0 / hrs) if hrs > 0 else 0.0
+        avg_cpu_w = (cpu_kwh * 1000.0 / hrs) if hrs > 0 else 0.0
+        avg_gpu_w = (gpu_kwh * 1000.0 / hrs) if hrs > 0 else 0.0
         results.append(
             {
                 "app_name": r["app_name"],
                 "category": r["category"],
                 "tracked_hours": round(hrs, 2),
-                "cpu_kwh": round(float(r["cpu_kwh"] or 0.0), 4),
-                "gpu_kwh": round(float(r["gpu_kwh"] or 0.0), 4),
+                "cpu_kwh": round(cpu_kwh, 4),
+                "gpu_kwh": round(gpu_kwh, 4),
                 "wall_kwh": round(wall_kwh, 4),
                 "avg_wall_w": round(avg_w, 1),
+                "avg_cpu_w": round(avg_cpu_w, 1),
+                "avg_gpu_w": round(avg_gpu_w, 1),
                 "peak_w": round(float(r["peak_w"] or 0.0), 1),
+                "last_seen_epoch": float(r["last_seen_epoch"] or 0.0),
+                "last_seen_ts": str(r["last_seen_ts"] or ""),
                 "share_pct": round((wall_kwh / total_kwh) * 100.0, 1) if total_kwh > 1e-8 else 0.0,
             }
         )
     return results
 
 
-def get_recent_series(hours: int = 24, max_points: int = 240, db_path: Path = DB_PATH) -> List[Dict[str, Any]]:
-    start_dt = datetime.now() - timedelta(hours=hours)
+def get_recent_series(hours: float = 24.0, max_points: int = 240, db_path: Path = DB_PATH) -> List[Dict[str, Any]]:
+    start_dt = datetime.now() - timedelta(hours=float(hours))
     with get_connection(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT ts, cpu_w, gpu_w, wall_w
+            SELECT ts, epoch, cpu_w, gpu_w, wall_w
             FROM samples
             WHERE epoch >= ?
             ORDER BY epoch ASC
@@ -712,14 +757,18 @@ def get_recent_series(hours: int = 24, max_points: int = 240, db_path: Path = DB
         return []
 
     step = max(1, len(rows) // max_points)
+    indices = list(range(0, len(rows), step))
+    if indices[-1] != len(rows) - 1:
+        indices.append(len(rows) - 1)
     return [
         {
             "ts": rows[i]["ts"],
+            "epoch": rows[i]["epoch"],
             "cpu_w": rows[i]["cpu_w"],
             "gpu_w": rows[i]["gpu_w"],
             "wall_w": rows[i]["wall_w"],
         }
-        for i in range(0, len(rows), step)
+        for i in indices
     ]
 
 
