@@ -90,8 +90,6 @@
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
-    .table-wrapper:focus { outline: none; }
-    .table-wrapper:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     .main, .table-wrapper, dialog.app-dialog {
       scrollbar-width: thin;
@@ -495,31 +493,23 @@
     }
 
     .table-wrapper {
-      overflow: auto;
-      max-height: 440px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      background: var(--bg);
+      width: 100%;
+      overflow: visible;
       container-type: inline-size;
     }
-    table { width: 100%; border-collapse: collapse; font-size: clamp(0.73rem, 1.05cqi, 0.82rem); }
-    th, td { text-align: left; padding: 8px 7px; border-bottom: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: clamp(0.74rem, 1.1cqi, 0.83rem); }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); white-space: normal; }
     thead th {
-      position: sticky; top: 0; z-index: 2;
-      background: var(--surface-elevated);
-      color: var(--muted); font-weight: 600; font-size: 0.7rem;
+      background: transparent;
+      color: var(--muted); font-weight: 600; font-size: 0.71rem;
       text-transform: uppercase; letter-spacing: 0.04em;
-      box-shadow: 0 1px 0 var(--border);
-      white-space: normal;
-      line-height: 1.2;
+      line-height: 1.25;
     }
-    tbody td { white-space: nowrap; }
-    tbody td:first-child { white-space: normal; }
     .month-code { display: block; color: var(--muted); font-size: 0.71rem; font-weight: 400; }
-    @container (max-width: 760px) {
+    @container (max-width: 680px) {
       th, td { padding: 7px 5px; font-size: 0.74rem; }
       thead th { font-size: 0.67rem; }
-      .share-bar-bg { width: 44px; margin-right: 4px; }
+      .share-bar-bg { width: 48px; display: block; margin: 0 0 3px auto; }
       .month-code { display: none; }
     }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -919,22 +909,21 @@
               <h2>Daily Breakdown (Last 30 Days)</h2>
               <span class="cat-badge cat-Browser" id="rateBadge">Effective Rate</span>
             </div>
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Daily electricity breakdown">
+            <div class="table-wrapper" role="region" aria-label="Daily electricity breakdown">
               <table>
                 <thead>
                   <tr>
                     <th>Date</th>
                     <th class="num">Tracked</th>
                     <th class="num">Avg Wall</th>
-                    <th class="num">CPU</th>
-                    <th class="num">GPU</th>
+                    <th class="num">CPU / GPU</th>
                     <th class="num">Peak</th>
                     <th class="num">Energy</th>
                     <th class="num">Cost</th>
                   </tr>
                 </thead>
                 <tbody id="dailyTableBody">
-                  <tr><td colspan="8" style="color:var(--muted)">Waiting for samples...</td></tr>
+                  <tr><td colspan="7" style="color:var(--muted)">Waiting for samples...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -947,23 +936,21 @@
                 <div class="card-sub">Click any month row to inspect it in the Monthly Summary above</div>
               </div>
             </div>
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Monthly electricity breakdown">
+            <div class="table-wrapper" role="region" aria-label="Monthly electricity breakdown">
               <table>
                 <thead>
                   <tr>
                     <th>Month</th>
-                    <th class="num">Days</th>
                     <th class="num">Tracked</th>
                     <th class="num">Avg Wall</th>
-                    <th class="num">CPU</th>
-                    <th class="num">GPU</th>
+                    <th class="num">CPU / GPU</th>
                     <th class="num">Peak</th>
                     <th class="num">Energy</th>
                     <th class="num">Cost</th>
                   </tr>
                 </thead>
                 <tbody id="monthlyTableBody">
-                  <tr><td colspan="9" style="color:var(--muted)">Waiting for samples...</td></tr>
+                  <tr><td colspan="7" style="color:var(--muted)">Waiting for samples...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -997,7 +984,7 @@
                 </div>
               </div>
             </div>
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Live application wattage attribution">
+            <div class="table-wrapper" role="region" aria-label="Live application wattage attribution">
               <table>
                 <thead>
                   <tr>
@@ -1057,7 +1044,7 @@
                 <div class="card-sub" id="histAppPeakSub">-- h • Last active --</div>
               </div>
             </div>
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Historical top wattage consumers">
+            <div class="table-wrapper" role="region" aria-label="Historical top wattage consumers">
               <table>
                 <thead>
                   <tr>
@@ -1212,7 +1199,7 @@
               </div>
               <button class="btn" onclick="fetchBackups()">↻ Refresh List</button>
             </div>
-            <div class="table-wrapper" tabindex="0" role="region" aria-label="Automatic and manual backups">
+            <div class="table-wrapper" role="region" aria-label="Automatic and manual backups">
               <table>
                 <thead>
                   <tr>
@@ -1273,7 +1260,7 @@
       <h2 class="modal-title" id="shortcutsModalTitle">Keyboard Shortcuts</h2>
       <button type="button" class="icon-btn" onclick="closeModals()" aria-label="Close dialog">✕</button>
     </div>
-    <div class="table-wrapper" tabindex="0" role="region" aria-label="Keyboard shortcuts list">
+    <div class="table-wrapper" role="region" aria-label="Keyboard shortcuts list">
       <table style="font-size:0.82rem;">
         <tbody>
           <tr><td><code>Alt + 1..5</code></td><td>Switch workspace views</td></tr>
@@ -1391,7 +1378,7 @@
       if (id === "aboutModal" && latestStats) {
         const h = latestStats.health || {};
         document.getElementById("aboutBody").innerHTML =
-          `<div><strong>WattPulse v1.2.2</strong> (Publisher: <strong>RishCosine</strong>) — Standalone PC Power &amp; Cost Monitor</div>` +
+          `<div><strong>WattPulse v1.2.3</strong> (Publisher: <strong>RishCosine</strong>) — Standalone PC Power &amp; Cost Monitor</div>` +
           `<div>CPU Sensor: <code>${h.cpu_mode || "--"}</code> • GPU Sensor: <code>${h.gpu_mode || "--"}</code></div>` +
           `<div>RAM Footprint: <strong>${h.total_ram_mb ?? "--"} MB</strong> (Python ${h.tracker_ram_mb ?? "--"} MB + C# ${h.helper_ram_mb ?? "--"} MB)</div>` +
           `<div>Database: ${h.sample_count ?? 0} samples (${h.db_size_kb ?? 0} KB)</div>` +
@@ -2233,8 +2220,7 @@
               <td>${d.day}</td>
               <td class="num">${d.tracked_hours.toFixed(2)} h</td>
               <td class="num">${d.avg_wall_w.toFixed(1)} W</td>
-              <td class="num">${d.avg_cpu_w.toFixed(1)} W</td>
-              <td class="num">${d.avg_gpu_w.toFixed(1)} W</td>
+              <td class="num"><span style="color:var(--purple)">${d.avg_cpu_w.toFixed(1)}W</span> <span style="color:var(--muted)">/</span> <span style="color:var(--amber)">${d.avg_gpu_w.toFixed(1)}W</span></td>
               <td class="num">${d.max_wall_w.toFixed(1)} W</td>
               <td class="num">${d.kwh.toFixed(4)} kWh</td>
               <td class="num" style="color:var(--green);font-weight:600">${fmtMoney(cur, d.cost)}</td>
@@ -2247,18 +2233,16 @@
           mtbody.innerHTML = data.monthly.map(m => `
             <tr style="cursor:pointer;${m.month === selectedMonth ? "background:var(--accent-soft);" : ""}" onclick="selectSummaryMonth('${m.month}')">
               <td><strong>${fmtMonthLabel(m.month)}</strong><span class="month-code">${m.month}</span></td>
-              <td class="num">${m.active_days} d</td>
-              <td class="num">${m.tracked_hours.toFixed(2)} h</td>
+              <td class="num"><div>${m.tracked_hours.toFixed(2)} h</div><div style="color:var(--muted);font-size:0.71rem">${m.active_days} d</div></td>
               <td class="num">${m.avg_wall_w.toFixed(1)} W</td>
-              <td class="num">${m.avg_cpu_w.toFixed(1)} W</td>
-              <td class="num">${m.avg_gpu_w.toFixed(1)} W</td>
+              <td class="num"><span style="color:var(--purple)">${m.avg_cpu_w.toFixed(1)}W</span> <span style="color:var(--muted)">/</span> <span style="color:var(--amber)">${m.avg_gpu_w.toFixed(1)}W</span></td>
               <td class="num">${m.max_wall_w.toFixed(1)} W</td>
               <td class="num">${m.kwh.toFixed(4)} kWh</td>
               <td class="num" style="color:var(--green);font-weight:600">${fmtMoney(cur, m.cost)}</td>
             </tr>
           `).join("");
         } else if (mtbody) {
-          mtbody.innerHTML = `<tr><td colspan="9" style="color:var(--muted)">No monthly records yet.</td></tr>`;
+          mtbody.innerHTML = `<tr><td colspan="7" style="color:var(--muted)">No monthly records yet.</td></tr>`;
         }
 
         const h = data.health || {};
