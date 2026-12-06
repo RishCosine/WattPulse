@@ -572,6 +572,27 @@
     .tier-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
     .tier-row input { width: 130px; }
 
+    .qr-thumb-btn {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 4px;
+      cursor: zoom-in;
+      display: block;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    .qr-thumb-btn:hover {
+      transform: scale(1.03);
+      border-color: var(--accent);
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.25);
+    }
+    .qr-thumb-btn img {
+      width: 132px;
+      height: 132px;
+      border-radius: 8px;
+      display: block;
+    }
+
     /* Native Modal Dialogs */
     dialog.app-dialog {
       margin: auto;
@@ -1366,11 +1387,29 @@
             </div>
           </div>
           <div style="text-align:center;flex-shrink:0;">
-            <img src="/assets/paypal-qr.jpg" alt="Scan to donate via PayPal" style="width:136px;height:136px;border-radius:10px;background:#ffffff;padding:4px;display:block;border:1px solid var(--border);" />
-            <div style="font-size:0.74rem;color:var(--muted);margin-top:5px;font-weight:600;">Scan with PayPal</div>
+            <button type="button" class="qr-thumb-btn" onclick="openModal('paypalQrModal')" title="Click to enlarge PayPal QR code" aria-label="Enlarge PayPal donation QR code">
+              <img src="/assets/paypal-qr.jpg" alt="Scan to donate via PayPal" />
+            </button>
+            <div style="font-size:0.73rem;color:var(--accent);margin-top:5px;font-weight:600;">🔍 Click QR to enlarge</div>
           </div>
         </div>
       </div>
+    </div>
+  </dialog>
+
+  <dialog class="app-dialog" id="paypalQrModal" closedby="any" aria-labelledby="paypalQrModalTitle" style="max-width:440px;">
+    <div class="modal-head">
+      <h2 class="modal-title" id="paypalQrModalTitle">💳 Scan to Donate via PayPal</h2>
+      <button type="button" class="icon-btn" onclick="closeDialog('paypalQrModal')" aria-label="Close PayPal QR">✕</button>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:12px;padding:6px 0 4px;">
+      <div style="background:#ffffff;padding:12px;border-radius:16px;border:1px solid var(--border-strong);box-shadow:0 12px 32px rgba(0,0,0,0.35);">
+        <img src="/assets/paypal-qr.jpg" alt="PayPal Donation QR Code — Farish Syahmi" style="width:min(360px, 72vw);height:auto;display:block;border-radius:8px;" />
+      </div>
+      <div style="font-size:0.84rem;color:var(--muted);text-align:center;">
+        Open your <strong>PayPal app</strong> and scan this QR code to support <strong>Farish Syahmi (RishCosine)</strong>.
+      </div>
+      <button type="button" class="btn" onclick="closeDialog('paypalQrModal')">Close</button>
     </div>
   </dialog>
 
@@ -1446,18 +1485,21 @@
         dlg.setAttribute("open", "");
       }
     }
+    function closeDialog(id) {
+      const dlg = document.getElementById(id);
+      if (!dlg) return;
+      if (typeof dlg.close === "function") {
+        if (dlg.open) dlg.close();
+      } else {
+        dlg.removeAttribute("open");
+      }
+    }
     function closeModals() {
-      document.querySelectorAll("dialog.app-dialog").forEach(dlg => {
-        if (typeof dlg.close === "function") {
-          if (dlg.open) dlg.close();
-        } else {
-          dlg.removeAttribute("open");
-        }
-      });
+      document.querySelectorAll("dialog.app-dialog").forEach(dlg => closeDialog(dlg.id));
     }
     // Lightweight fallback backdrop dismissal if closedby="any" is unsupported
     document.querySelectorAll("dialog.app-dialog").forEach(dlg => {
-      dlg.addEventListener("click", e => { if (e.target === dlg) closeModals(); });
+      dlg.addEventListener("click", e => { if (e.target === dlg) closeDialog(dlg.id); });
     });
 
     // --- View & UI Size / Theme ---
