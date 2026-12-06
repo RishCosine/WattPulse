@@ -22,11 +22,13 @@ from db import (
     export_csv,
     export_full_backup_json,
     get_app_breakdown,
-    get_bucketed_series,
     get_daily_breakdown,
     get_latest_sample,
+    get_month_summary,
+    get_monthly_breakdown,
     get_recent_series,
     get_summary,
+    get_telemetry_series,
     import_backup_db,
     import_backup_json,
     init_db,
@@ -117,7 +119,8 @@ def build_stats_payload(
     preset: str = "",
     start_str: str = "",
     end_str: str = "",
-    range_hours: float = 24.0,
+    range_hours: float = 1.0,
+    selected_month: str = "",
 ) -> Dict[str, Any]:
     tariff_cfg = resolve_tariff(config.get("tariff", {}), preset_override=preset)
     peak_s = int(tariff_cfg.get("peak_start_hour", 14))
@@ -173,6 +176,33 @@ def build_stats_payload(
         d["cost"] = c["cost"]
         d["currency"] = c["currency"]
 
+    cur_ym = now.strftime("%Y-%m")
+    monthly = get_monthly_breakdown(peak_start_hour=peak_s, peak_end_hour=peak_e)
+    for m in monthly:
+        fixed_d = days_in_month_elapsed if m["month"] == cur_ym else 30.0
+        mc = calculate_cost(
+            m["kwh"],
+            tariff_cfg,
+            peak_kwh=m.get("peak_kwh"),
+            offpeak_kwh=m.get("offpeak_kwh"),
+            include_fixed_days=fixed_d,
+            preset_override=preset,
+        )
+        m["cost"] = mc["cost"]
+        m["energy_cost"] = mc["energy_cost"]
+        m["fixed_cost"] = mc["fixed_cost"]
+        m["currency"] = mc["currency"]
+
+    available_months = [m["month"] for m in monthly]
+    if cur_ym not in available_months:
+        available_months.insert(0, cur_ym)
+
+    sel_ym = selected_month.strip() if selected_month else cur_ym
+    if sel_ym not in available_months:
+        sel_ym = cur_ym
+    sel_fixed_d = days_in_month_elapsed if sel_ym == cur_ym else 30.0
+    selected_month_stats = enrich(get_month_summary(sel_ym, peak_s, peak_e), fixed_days=sel_fixed_d)
+
     latest = (collector.latest_reading if collector and collector.latest_reading else get_latest_sample()) or {}
     latest_apps = list(collector.latest_apps) if collector else []
     rate_info = calculate_cost(1.0, tariff_cfg, preset_override=preset)
@@ -181,22 +211,10 @@ def build_stats_payload(
 
     backups = list_backups()
 
-    rh = max(0.25, min(168.0, float(range_hours)))
+    rh = max(0.25, min(720.0, float(range_hours)))
     win_start = (now - timedelta(hours=rh)).timestamp()
     win_end = now.timestamp()
-
-    if rh <= 1.0:
-        chart_mode = "line"
-        series = get_recent_series(hours=rh, max_points=240)
-        buckets = []
-    else:
-        chart_mode = "bars"
-        bucket_min = 15 if rh <= 6.0 else (60 if rh <= 24.0 else 1440)
-        buckets = get_bucketed_series(rh, bucket_min)
-        for b in buckets:
-            b["cost"] = calculate_cost(b["kwh"], tariff_cfg, preset_override=preset)["cost"]
-            b["currency"] = tariff_cfg["currency"]
-        series = get_recent_series(hours=1.0, max_points=48)
+    tel = get_telemetry_series(hours=rh)
 
     return {
         "now": now.isoformat(timespec="seconds"),
@@ -228,10 +246,18 @@ def build_stats_payload(
         },
         "custom": custom_stats,
         "daily": daily,
-        "chart_mode": chart_mode,
-        "series_window": {"hours": rh, "start_epoch": win_start, "end_epoch": win_end},
-        "series_buckets": buckets,
-        "series": series,
+        "monthly": monthly,
+        "available_months": available_months,
+        "selected_month": selected_month_stats,
+        "chart_mode": "line",
+        "series_window": {
+            "hours": rh,
+            "start_epoch": win_start,
+            "end_epoch": win_end,
+            "bucket_sec": tel["bucket_sec"],
+        },
+        "series": tel["points"],
+        "spark_today": get_recent_series(hours=1.0, max_points=36),
     }
 
 
@@ -362,14 +388,16 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                 preset = qs.get("preset", [""])[0]
                 start_str = qs.get("start", [""])[0]
                 end_str = qs.get("end", [""])[0]
+                sel_month = qs.get("month", [""])[0]
                 try:
-                    range_hours = float(qs.get("range_hours", ["24"])[0])
+                    range_hours = float(qs.get("range_hours", ["1"])[0])
                 except ValueError:
-                    range_hours = 24.0
+                    range_hours = 1.0
                 try:
                     payload = build_stats_payload(
                         config_ref["data"], collector, preset=preset,
-                        start_str=start_str, end_str=end_str, range_hours=range_hours,
+                        start_str=start_str, end_str=end_str,
+                        range_hours=range_hours, selected_month=sel_month,
                     )
                     self._send_json(payload)
                 except Exception as exc:

@@ -651,6 +651,76 @@ def get_daily_breakdown(
         ]
 
 
+def get_monthly_breakdown(
+    peak_start_hour: int = 14,
+    peak_end_hour: int = 22,
+    db_path: Path = DB_PATH,
+) -> List[Dict[str, Any]]:
+    is_peak = _peak_hour_sql_expr(peak_start_hour, peak_end_hour)
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT
+                substr(ts, 1, 7) AS month,
+                COUNT(DISTINCT substr(ts, 1, 10)) AS active_days,
+                COUNT(*) AS sample_count,
+                COALESCE(SUM(interval_s), 0) / 3600.0 AS tracked_hours,
+                COALESCE(SUM(wh), 0) / 1000.0 AS kwh,
+                COALESCE(SUM(CASE WHEN {is_peak} THEN wh ELSE 0 END), 0) / 1000.0 AS peak_kwh,
+                COALESCE(SUM(CASE WHEN NOT ({is_peak}) THEN wh ELSE 0 END), 0) / 1000.0 AS offpeak_kwh,
+                COALESCE(AVG(wall_w), 0) AS avg_wall_w,
+                COALESCE(AVG(cpu_w), 0) AS avg_cpu_w,
+                COALESCE(AVG(gpu_w), 0) AS avg_gpu_w,
+                COALESCE(MAX(wall_w), 0) AS max_wall_w
+            FROM samples
+            GROUP BY month
+            ORDER BY month DESC
+            """
+        ).fetchall()
+        return [
+            {
+                "month": r["month"],
+                "active_days": int(r["active_days"]),
+                "sample_count": int(r["sample_count"]),
+                "tracked_hours": round(float(r["tracked_hours"]), 2),
+                "kwh": round(float(r["kwh"]), 4),
+                "peak_kwh": round(float(r["peak_kwh"]), 4),
+                "offpeak_kwh": round(float(r["offpeak_kwh"]), 4),
+                "avg_wall_w": round(float(r["avg_wall_w"]), 1),
+                "avg_cpu_w": round(float(r["avg_cpu_w"]), 1),
+                "avg_gpu_w": round(float(r["avg_gpu_w"]), 1),
+                "max_wall_w": round(float(r["max_wall_w"]), 1),
+            }
+            for r in rows
+            if r["month"]
+        ]
+
+
+def get_month_summary(
+    year_month: str,
+    peak_start_hour: int = 14,
+    peak_end_hour: int = 22,
+    db_path: Path = DB_PATH,
+) -> Dict[str, Any]:
+    parts = year_month.strip().split("-")
+    if len(parts) != 2:
+        raise ValueError("Invalid month format, expected YYYY-MM.")
+    y, m = int(parts[0]), int(parts[1])
+    start_dt = datetime(y, m, 1, 0, 0, 0)
+    next_month = datetime(y + (1 if m == 12 else 0), 1 if m == 12 else m + 1, 1, 0, 0, 0)
+    end_dt = next_month - timedelta(microseconds=1)
+
+    summary = get_summary(start_dt, end_dt, peak_start_hour, peak_end_hour, db_path=db_path)
+    with get_connection(db_path) as conn:
+        active_days = conn.execute(
+            "SELECT COUNT(DISTINCT substr(ts, 1, 10)) FROM samples WHERE epoch >= ? AND epoch <= ?",
+            (start_dt.timestamp(), end_dt.timestamp()),
+        ).fetchone()[0]
+    summary["month"] = f"{y:04d}-{m:02d}"
+    summary["active_days"] = int(active_days or 0)
+    return summary
+
+
 def get_app_breakdown(
     start_dt: Optional[datetime] = None,
     end_dt: Optional[datetime] = None,
@@ -770,6 +840,67 @@ def get_recent_series(hours: float = 24.0, max_points: int = 240, db_path: Path 
         }
         for i in indices
     ]
+
+
+def get_telemetry_series(hours: float = 1.0, db_path: Path = DB_PATH) -> Dict[str, Any]:
+    """Return resampled line-graph series across [now - hours, now] with window-appropriate smoothing."""
+    hours = max(0.25, min(720.0, float(hours)))
+    start_ep = (datetime.now() - timedelta(hours=hours)).timestamp()
+
+    if hours <= 0.25:
+        bucket_sec = 0
+    elif hours <= 1.0:
+        bucket_sec = 30
+    elif hours <= 6.0:
+        bucket_sec = 300
+    elif hours <= 24.0:
+        bucket_sec = 900
+    elif hours <= 168.0:
+        bucket_sec = 3600
+    else:
+        bucket_sec = 14400
+
+    with get_connection(db_path) as conn:
+        if bucket_sec == 0:
+            rows = conn.execute(
+                """
+                SELECT ts, epoch, cpu_w, gpu_w, wall_w, wall_w AS peak_w
+                FROM samples
+                WHERE epoch >= ?
+                ORDER BY epoch ASC
+                """,
+                (start_ep,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT
+                    MAX(ts) AS ts,
+                    AVG(epoch) AS epoch,
+                    AVG(cpu_w) AS cpu_w,
+                    AVG(gpu_w) AS gpu_w,
+                    AVG(wall_w) AS wall_w,
+                    MAX(wall_w) AS peak_w
+                FROM samples
+                WHERE epoch >= ?
+                GROUP BY CAST(epoch / ? AS INTEGER)
+                ORDER BY CAST(epoch / ? AS INTEGER) ASC
+                """,
+                (start_ep, bucket_sec, bucket_sec),
+            ).fetchall()
+
+    points = [
+        {
+            "ts": r["ts"],
+            "epoch": round(float(r["epoch"]), 2),
+            "cpu_w": round(float(r["cpu_w"]), 2),
+            "gpu_w": round(float(r["gpu_w"]), 2),
+            "wall_w": round(float(r["wall_w"]), 2),
+            "peak_w": round(float(r["peak_w"]), 2),
+        }
+        for r in rows
+    ]
+    return {"bucket_sec": bucket_sec, "points": points}
 
 
 def get_bucketed_series(hours: float, bucket_minutes: int, db_path: Path = DB_PATH) -> List[Dict[str, Any]]:

@@ -665,18 +665,55 @@
             </div>
           </div>
 
+          <!-- Monthly Summary with Month Picker -->
+          <div class="section">
+            <div class="section-header">
+              <div>
+                <h2>Monthly Electricity Cost &amp; Wattage Summary</h2>
+                <div class="card-sub" id="selMonthRangeLabel">Select a month to inspect recorded usage and cost</div>
+              </div>
+              <select id="monthSelect" title="Select Month"></select>
+            </div>
+            <div class="grid" style="margin-bottom:0;">
+              <div class="card" style="background:var(--bg);">
+                <div class="card-label">Month Electricity Cost</div>
+                <div class="card-value" style="color:var(--green)" id="selMonthCost">--</div>
+                <div class="card-sub" id="selMonthRate">--</div>
+              </div>
+              <div class="card" style="background:var(--bg);">
+                <div class="card-label">Total Energy Used</div>
+                <div class="card-value" style="color:var(--accent)" id="selMonthKwh">-- kWh</div>
+                <div class="card-sub" id="selMonthPeakOff">--</div>
+              </div>
+              <div class="card" style="background:var(--bg);">
+                <div class="card-label">Avg / Peak Wattage</div>
+                <div class="card-value" id="selMonthAvgW">-- W</div>
+                <div class="card-sub" id="selMonthCompW">CPU -- W • GPU -- W • Peak -- W</div>
+              </div>
+              <div class="card" style="background:var(--bg);">
+                <div class="card-label">Tracked Duration</div>
+                <div class="card-value" id="selMonthHours">-- h</div>
+                <div class="card-sub" id="selMonthDays">-- active days</div>
+              </div>
+            </div>
+          </div>
+
           <div class="section">
             <div class="section-header">
               <div>
                 <h2>Wattage Telemetry</h2>
                 <div class="card-sub" id="chartSummary">Loading telemetry window...</div>
               </div>
-              <div class="seg-group" id="rangeGroup">
-                <button class="seg-btn" data-hours="0.25">15M</button>
-                <button class="seg-btn active" data-hours="1">1H</button>
-                <button class="seg-btn" data-hours="6">6H</button>
-                <button class="seg-btn" data-hours="24">24H</button>
-                <button class="seg-btn" data-hours="168">7D</button>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div class="seg-group" id="rangeGroup">
+                  <button class="seg-btn" data-hours="0.25">15M</button>
+                  <button class="seg-btn active" data-hours="1">1H</button>
+                  <button class="seg-btn" data-hours="6">6H</button>
+                  <button class="seg-btn" data-hours="24">24H</button>
+                  <button class="seg-btn" data-hours="168">7D</button>
+                  <button class="seg-btn" data-hours="720">30D</button>
+                </div>
+                <button class="btn" id="fitToggleBtn" title="Zoom X-axis tightly to available samples">Fit</button>
               </div>
             </div>
             <div class="chart-wrap">
@@ -719,6 +756,35 @@
                 </thead>
                 <tbody id="dailyTableBody">
                   <tr><td colspan="8" style="color:var(--muted)">Waiting for samples...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-header">
+              <div>
+                <h2>Monthly Breakdown</h2>
+                <div class="card-sub">Click any month row to inspect it in the Monthly Summary above</div>
+              </div>
+            </div>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Month</th>
+                    <th class="num">Active Days</th>
+                    <th class="num">Tracked</th>
+                    <th class="num">Avg Wall</th>
+                    <th class="num">Avg CPU</th>
+                    <th class="num">Avg GPU</th>
+                    <th class="num">Peak</th>
+                    <th class="num">Energy</th>
+                    <th class="num">Cost</th>
+                  </tr>
+                </thead>
+                <tbody id="monthlyTableBody">
+                  <tr><td colspan="9" style="color:var(--muted)">Waiting for samples...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1046,13 +1112,13 @@
   <script>
     let activeView = "overview";
     let rangeHours = 1;
+    let fitToData = false;
+    let selectedMonth = "";
     let appPeriod = "today";
     let appCategory = "";
     let presetsCatalog = [];
     let settingsInitialized = false;
     let chartPoints = [];
-    let chartBuckets = [];
-    let chartMode = "line";
     let chartWindow = null;
     let latestStats = null;
     let latestAppsCache = [];
@@ -1221,26 +1287,53 @@
       svg.innerHTML = `<polyline fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />`;
     }
 
-    // --- Main Chart with Real Epoch Time-Axis, Gap Splitting & Ceiling Line ---
+    // --- Unified Telemetry Line Graph with Clean X/Y Axis Gaps ---
     let chartMeta = null;
+    function fmtMonthLabel(ym) {
+      if (!ym || !ym.includes("-")) return ym || "--";
+      const [y, m] = ym.split("-").map(Number);
+      const dt = new Date(y, m - 1, 1);
+      return dt.toLocaleString("en-US", { month: "long", year: "numeric" });
+    }
+
     function fmtAxisTime(epochSec, spanHours) {
       const d = new Date(epochSec * 1000);
       const hh = String(d.getHours()).padStart(2, "0");
       const mm = String(d.getMinutes()).padStart(2, "0");
       if (spanHours > 24) {
-        return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${hh}:${mm}`;
+        return d.toLocaleDateString("en-US", { month: "short", day: "2-digit" });
       }
       return `${hh}:${mm}`;
     }
 
-    function drawChart(series, win, hoverX = null, mode = null, buckets = null) {
+    function computeNiceYAxis(rawMax) {
+      const steps = [25, 50, 100, 150, 200, 250, 500];
+      for (const step of steps) {
+        const count = Math.ceil(rawMax / step);
+        if (count >= 3 && count <= 6) {
+          return { step, maxW: count * step, count };
+        }
+      }
+      const step = Math.ceil(rawMax / 5 / 50) * 50 || 50;
+      const count = Math.ceil(rawMax / step);
+      return { step, maxW: count * step, count };
+    }
+
+    function getTickCountForWindow(hours) {
+      if (hours <= 0.25) return 5;  // 15M -> 3m gaps
+      if (hours <= 1) return 4;     // 1H  -> 15m gaps
+      if (hours <= 6) return 6;     // 6H  -> 1h gaps
+      if (hours <= 24) return 6;    // 24H -> 4h gaps
+      if (hours <= 168) return 7;   // 7D  -> 1d gaps
+      return 6;                     // 30D -> 5d gaps
+    }
+
+    function drawChart(series, win, hoverX = null) {
       if (series !== undefined && series !== null) chartPoints = series;
       if (win) chartWindow = win;
-      if (mode) chartMode = mode;
-      if (buckets !== undefined && buckets !== null) chartBuckets = buckets;
 
       const sumEl = document.getElementById("chartSummary");
-      const labelMap = { 0.25: "15M", 1: "1H", 6: "6H", 24: "24H", 168: "7D" };
+      const labelMap = { 0.25: "15M", 1: "1H", 6: "6H", 24: "24H", 168: "7D", 720: "30D" };
       const winLabel = labelMap[rangeHours] || `${rangeHours}H`;
 
       const canvas = document.getElementById("wattChart");
@@ -1256,121 +1349,7 @@
       const w = rect.width, h = rect.height;
       ctx.clearRect(0, 0, w, h);
 
-      const ceiling = Number(latestStats?.budget?.watt_ceiling || 0);
-      const pad = { top: 14, right: 16, bottom: 26, left: 46 };
-      const plotW = w - pad.left - pad.right;
-      const plotH = h - pad.top - pad.bottom;
-
-      if (chartMode === "bars" && chartBuckets.length > 0) {
-        const activeBuckets = chartBuckets.filter(b => b.samples > 0);
-        const totalKwh = activeBuckets.reduce((s, b) => s + b.kwh, 0);
-        const totalSamples = activeBuckets.reduce((s, b) => s + b.samples, 0);
-        const peakMax = activeBuckets.length ? Math.max(...activeBuckets.map(b => b.peak_w)) : 0;
-        const avgAll = activeBuckets.length ? (activeBuckets.reduce((s, b) => s + b.avg_wall_w * b.samples, 0) / Math.max(1, totalSamples)) : 0;
-        const bucketUnit = rangeHours <= 6 ? "15m slots" : (rangeHours <= 24 ? "hourly bars" : "daily bars");
-        if (sumEl) {
-          sumEl.textContent = activeBuckets.length
-            ? `Window: ${winLabel} (${activeBuckets.length}/${chartBuckets.length} active ${bucketUnit}) • Total ${totalKwh.toFixed(3)} kWh • Avg ${avgAll.toFixed(1)} W • Peak ${peakMax.toFixed(1)} W`
-            : `Window: ${winLabel} • No samples recorded in this period yet`;
-        }
-
-        const dataMax = Math.max(100, ...chartBuckets.map(b => Math.max(b.avg_wall_w, b.peak_w * 0.9)));
-        const maxW = Math.max(dataMax, ceiling > 0 ? ceiling * 1.08 : 0) * 1.1;
-        const n = chartBuckets.length;
-        const slotW = plotW / n;
-        const barW = Math.max(6, Math.min(44, slotW * 0.62));
-        chartMeta = { mode: "bars", pad, plotW, plotH, maxW, slotW, barW };
-
-        const yFor = val => pad.top + plotH - (val / maxW) * plotH;
-
-        // Gridlines
-        ctx.save();
-        ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--grid-line") || "rgba(255,255,255,0.05)";
-        ctx.setLineDash([4, 4]);
-        ctx.lineWidth = 1;
-        ctx.fillStyle = "#8b95a5";
-        ctx.font = "11px sans-serif";
-        for (let i = 0; i <= 4; i++) {
-          const y = pad.top + (plotH * i) / 4;
-          const val = Math.round(maxW * (1 - i / 4));
-          ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke();
-          ctx.fillText(val + "W", 4, y + 4);
-        }
-        ctx.restore();
-
-        // Ceiling line
-        if (ceiling > 0 && ceiling < maxW) {
-          const cy = yFor(ceiling);
-          ctx.save();
-          ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
-          ctx.setLineDash([6, 4]);
-          ctx.beginPath(); ctx.moveTo(pad.left, cy); ctx.lineTo(w - pad.right, cy); ctx.stroke();
-          ctx.fillStyle = "#ef4444";
-          ctx.font = "10px sans-serif";
-          ctx.fillText(`Ceiling ${ceiling}W`, w - pad.right - 72, cy - 4);
-          ctx.restore();
-        }
-
-        const hoverIdx = (hoverX !== null && hoverX >= pad.left && hoverX <= w - pad.right)
-          ? Math.max(0, Math.min(n - 1, Math.floor((hoverX - pad.left) / slotW)))
-          : -1;
-
-        chartBuckets.forEach((b, i) => {
-          const cx = pad.left + slotW * (i + 0.5);
-          const bx = cx - barW / 2;
-
-          if (i === hoverIdx) {
-            ctx.fillStyle = "rgba(255,255,255,0.04)";
-            ctx.fillRect(pad.left + slotW * i, pad.top, slotW, plotH);
-          }
-
-          if (b.samples === 0 || b.avg_wall_w <= 0) {
-            ctx.fillStyle = "rgba(139, 149, 165, 0.14)";
-            ctx.fillRect(bx, pad.top + plotH - 3, barW, 3);
-            return;
-          }
-
-          const cpuH = (b.avg_cpu_w / maxW) * plotH;
-          const gpuH = (b.avg_gpu_w / maxW) * plotH;
-          const totalH = (b.avg_wall_w / maxW) * plotH;
-          const otherH = Math.max(0, totalH - cpuH - gpuH);
-          const baseY = pad.top + plotH;
-
-          // CPU (bottom), GPU (middle), Overhead+PSU Loss (top)
-          ctx.fillStyle = "#a78bfa";
-          ctx.fillRect(bx, baseY - cpuH, barW, cpuH);
-
-          ctx.fillStyle = "#f59e0b";
-          ctx.fillRect(bx, baseY - cpuH - gpuH, barW, gpuH);
-
-          ctx.fillStyle = "#38bdf8";
-          ctx.fillRect(bx, baseY - totalH, barW, otherH);
-
-          // Small peak cap tick above bar if peak exceeds avg significantly
-          if (b.peak_w > b.avg_wall_w + 5) {
-            const py = yFor(b.peak_w);
-            ctx.fillStyle = "rgba(248, 250, 252, 0.65)";
-            ctx.fillRect(bx, py, barW, 2);
-          }
-        });
-
-        // X-axis labels spaced cleanly without overlap
-        ctx.fillStyle = "#8b95a5";
-        ctx.font = "11px sans-serif";
-        const labelStep = n <= 8 ? 1 : (n <= 12 ? 2 : 4);
-        for (let i = 0; i < n; i++) {
-          if (i % labelStep !== 0 && i !== n - 1) continue;
-          const lbl = chartBuckets[i].label;
-          const lw = ctx.measureText(lbl).width;
-          const cx = pad.left + slotW * (i + 0.5);
-          const tx = Math.max(pad.left, Math.min(w - pad.right - lw, cx - lw / 2));
-          ctx.fillText(lbl, tx, h - 6);
-        }
-        return;
-      }
-
-      // --- LINE MODE (15M & 1H) with Auto-Fit Span ---
-      if (chartPoints.length < 2) {
+      if (chartPoints.length === 0) {
         if (sumEl) sumEl.textContent = `Window: ${winLabel} • Waiting for samples`;
         ctx.fillStyle = "#8b95a5";
         ctx.font = "13px sans-serif";
@@ -1382,46 +1361,67 @@
       const firstEp = chartPoints[0].epoch || (Date.parse(chartPoints[0].ts) / 1000);
       const lastEp = chartPoints[chartPoints.length - 1].epoch || (Date.parse(chartPoints[chartPoints.length - 1].ts) / 1000);
       const fullSpan = rangeHours * 3600;
-      const dataSpan = Math.max(60, lastEp - firstEp);
-      // Auto-fit when data covers < 85% of the window so it never squishes into the right corner
-      const useAutoFit = dataSpan < fullSpan * 0.85;
-      const winEnd = useAutoFit ? lastEp : (chartWindow?.end_epoch || lastEp);
-      const winStart = useAutoFit ? firstEp : (chartWindow?.start_epoch || (winEnd - fullSpan));
+      const winEnd = fitToData ? lastEp : (chartWindow?.end_epoch || (Date.now() / 1000));
+      const winStart = fitToData ? firstEp : (chartWindow?.start_epoch || (winEnd - fullSpan));
       const spanSec = Math.max(60, winEnd - winStart);
-      const gapThreshold = Math.max(90, spanSec * 0.06);
+      const bucketSec = Number(chartWindow?.bucket_sec || 0);
+      const gapThreshold = Math.max(90, bucketSec > 0 ? bucketSec * 2.5 : 90);
 
       if (sumEl) {
         const avg = chartPoints.reduce((s, p) => s + p.wall_w, 0) / chartPoints.length;
-        const peak = Math.max(...chartPoints.map(p => p.wall_w));
-        const mins = Math.max(1, Math.round(dataSpan / 60));
-        const spanNote = useAutoFit ? ` (${mins}m recorded)` : "";
-        sumEl.textContent = `Window: ${winLabel}${spanNote} • ${chartPoints.length} samples • Avg ${avg.toFixed(1)} W • Peak ${peak.toFixed(1)} W`;
+        const peak = Math.max(...chartPoints.map(p => p.peak_w ?? p.wall_w));
+        const resNote = bucketSec > 0 ? (bucketSec >= 3600 ? `${bucketSec / 3600}h avg` : `${Math.round(bucketSec / 60)}m avg`) : "10s raw";
+        const spanMins = Math.max(1, Math.round((lastEp - firstEp) / 60));
+        const recNote = (lastEp - firstEp) < fullSpan * 0.85 ? ` • ${spanMins}m recorded` : "";
+        sumEl.textContent = `Window: ${winLabel} (${resNote}${recNote}) • ${chartPoints.length} pts • Avg ${avg.toFixed(1)} W • Peak ${peak.toFixed(1)} W`;
       }
 
-      const dataMax = Math.max(100, ...chartPoints.map(p => p.wall_w));
-      const maxW = Math.max(dataMax, ceiling > 0 ? ceiling * 1.08 : 0) * 1.1;
-      chartMeta = { mode: "line", pad, plotW, plotH, maxW, winStart, winEnd, spanSec };
+      const ceiling = Number(latestStats?.budget?.watt_ceiling || 0);
+      const dataMax = Math.max(80, ...chartPoints.map(p => p.wall_w));
+      const rawMax = Math.max(dataMax * 1.12, ceiling > 0 ? ceiling * 1.08 : 0);
+      const yAxis = computeNiceYAxis(rawMax);
+      const maxW = yAxis.maxW;
+
+      const pad = { top: 16, right: 20, bottom: 30, left: 52 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+      chartMeta = { pad, plotW, plotH, maxW, winStart, winEnd, spanSec };
 
       const xFor = ep => pad.left + Math.max(0, Math.min(1, (ep - winStart) / spanSec)) * plotW;
-      const yFor = val => pad.top + plotH - (val / maxW) * plotH;
+      const yFor = val => pad.top + plotH - Math.max(0, Math.min(1, val / maxW)) * plotH;
 
-      // Ultra-subtle dashed gridlines
+      // Subtle Horizontal & Vertical Dashed Gridlines + Nice Round Y Ticks
+      const gridColor = getComputedStyle(document.documentElement).getPropertyValue("--grid-line") || "rgba(255,255,255,0.05)";
       ctx.save();
-      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--grid-line") || "rgba(255,255,255,0.05)";
+      ctx.strokeStyle = gridColor;
       ctx.setLineDash([4, 4]);
       ctx.lineWidth = 1;
       ctx.fillStyle = "#8b95a5";
       ctx.font = "11px sans-serif";
-      for (let i = 0; i <= 4; i++) {
-        const y = pad.top + (plotH * i) / 4;
-        const val = Math.round(maxW * (1 - i / 4));
+
+      for (let i = 0; i <= yAxis.count; i++) {
+        const val = i * yAxis.step;
+        const y = yFor(val);
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke();
-        ctx.fillText(val + "W", 4, y + 4);
+        const yLbl = val + "W";
+        ctx.fillText(yLbl, Math.max(4, pad.left - ctx.measureText(yLbl).width - 8), y + 4);
+      }
+
+      const xTicks = fitToData ? 4 : getTickCountForWindow(rangeHours);
+      const effSpanHours = fitToData ? (spanSec / 3600) : rangeHours;
+      for (let i = 0; i <= xTicks; i++) {
+        const ep = winStart + (spanSec * i) / xTicks;
+        const tx = pad.left + (plotW * i) / xTicks;
+        ctx.beginPath(); ctx.moveTo(tx, pad.top); ctx.lineTo(tx, pad.top + plotH); ctx.stroke();
+        const lbl = fmtAxisTime(ep, effSpanHours);
+        const lw = ctx.measureText(lbl).width;
+        const offset = i === 0 ? 0 : (i === xTicks ? -lw : -lw / 2);
+        ctx.fillText(lbl, tx + offset, h - 8);
       }
       ctx.restore();
 
       // Reference Watt Ceiling line
-      if (ceiling > 0 && ceiling < maxW) {
+      if (ceiling > 0 && ceiling <= maxW) {
         const cy = yFor(ceiling);
         ctx.save();
         ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
@@ -1429,10 +1429,11 @@
         ctx.beginPath(); ctx.moveTo(pad.left, cy); ctx.lineTo(w - pad.right, cy); ctx.stroke();
         ctx.fillStyle = "#ef4444";
         ctx.font = "10px sans-serif";
-        ctx.fillText(`Ceiling ${ceiling}W`, w - pad.right - 72, cy - 4);
+        ctx.fillText(`Ceiling ${ceiling}W`, w - pad.right - 74, cy - 5);
         ctx.restore();
       }
 
+      // Split into contiguous segments across offline/sleep gaps
       const segments = [];
       let curSeg = [chartPoints[0]];
       for (let i = 1; i < chartPoints.length; i++) {
@@ -1446,6 +1447,7 @@
       }
       if (curSeg.length) segments.push(curSeg);
 
+      // Translucent area under Wall W
       segments.forEach(seg => {
         if (seg.length < 2) return;
         ctx.beginPath();
@@ -1459,17 +1461,17 @@
         ctx.lineTo(xFor(lEp), pad.top + plotH);
         ctx.lineTo(xFor(fEp), pad.top + plotH);
         ctx.closePath();
-        ctx.fillStyle = "rgba(56, 189, 248, 0.11)";
+        ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
         ctx.fill();
       });
 
-      function plotSegLine(key, color, lw) {
+      function plotSegLine(key, color, lw, showDots) {
         ctx.strokeStyle = color; ctx.lineWidth = lw;
         segments.forEach(seg => {
           if (seg.length === 1) {
             const ep = seg[0].epoch || (Date.parse(seg[0].ts) / 1000);
             ctx.fillStyle = color;
-            ctx.beginPath(); ctx.arc(xFor(ep), yFor(seg[0][key]), lw, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(xFor(ep), yFor(seg[0][key]), lw + 1.4, 0, Math.PI * 2); ctx.fill();
             return;
           }
           ctx.beginPath();
@@ -1479,22 +1481,19 @@
             if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
           });
           ctx.stroke();
+
+          if (showDots && seg.length <= 28) {
+            ctx.fillStyle = color;
+            seg.forEach(pt => {
+              const ep = pt.epoch || (Date.parse(pt.ts) / 1000);
+              ctx.beginPath(); ctx.arc(xFor(ep), yFor(pt[key]), 2.5, 0, Math.PI * 2); ctx.fill();
+            });
+          }
         });
       }
-      plotSegLine("cpu_w", "#a78bfa", 1.4);
-      plotSegLine("gpu_w", "#f59e0b", 1.4);
-      plotSegLine("wall_w", "#38bdf8", 2.1);
-
-      ctx.fillStyle = "#8b95a5";
-      ctx.font = "11px sans-serif";
-      const ticks = 4;
-      for (let i = 0; i <= ticks; i++) {
-        const ep = winStart + (spanSec * i) / ticks;
-        const label = fmtAxisTime(ep, rangeHours);
-        const tx = pad.left + (plotW * i) / ticks;
-        const offset = i === 0 ? 0 : (i === ticks ? -ctx.measureText(label).width : -ctx.measureText(label).width / 2);
-        ctx.fillText(label, tx + offset, h - 6);
-      }
+      plotSegLine("cpu_w", "#a78bfa", 1.5, false);
+      plotSegLine("gpu_w", "#f59e0b", 1.5, false);
+      plotSegLine("wall_w", "#38bdf8", 2.2, true);
 
       if (hoverX !== null) {
         ctx.save();
@@ -1508,30 +1507,9 @@
     const canvasEl = document.getElementById("wattChart");
     const tooltipEl = document.getElementById("chartTooltip");
     canvasEl.addEventListener("mousemove", e => {
-      if (!chartMeta) return;
+      if (!chartMeta || chartPoints.length === 0) return;
       const rect = canvasEl.getBoundingClientRect();
       const x = e.clientX - rect.left;
-
-      if (chartMeta.mode === "bars" && chartBuckets.length > 0) {
-        const idx = Math.max(0, Math.min(chartBuckets.length - 1, Math.floor((x - chartMeta.pad.left) / chartMeta.slotW)));
-        const b = chartBuckets[idx];
-        drawChart(chartPoints, chartWindow, x, "bars", chartBuckets);
-        const cur = b.currency || latestStats?.tariff?.currency || "RM";
-        tooltipEl.innerHTML = b.samples > 0
-          ? `<div style="color:#8b95a5;margin-bottom:2px">${b.label} (${b.samples} pts)</div>` +
-            `<div style="color:#38bdf8">Avg Wall: <b>${b.avg_wall_w.toFixed(1)} W</b></div>` +
-            `<div style="color:#e8edf5">Peak: ${b.peak_w.toFixed(1)} W</div>` +
-            `<div style="color:#f59e0b">GPU: ${b.avg_gpu_w.toFixed(1)} W</div>` +
-            `<div style="color:#a78bfa">CPU: ${b.avg_cpu_w.toFixed(1)} W</div>` +
-            `<div style="color:#10b981;margin-top:2px">${b.kwh.toFixed(4)} kWh • ${fmtMoney(cur, b.cost)}</div>`
-          : `<div style="color:#8b95a5">${b.label} — No data recorded</div>`;
-        tooltipEl.style.display = "block";
-        tooltipEl.style.left = Math.min(rect.width - 170, Math.max(10, x + 12)) + "px";
-        tooltipEl.style.top = "10px";
-        return;
-      }
-
-      if (chartPoints.length < 2) return;
       const frac = Math.max(0, Math.min(1, (x - chartMeta.pad.left) / chartMeta.plotW));
       const targetEp = chartMeta.winStart + frac * chartMeta.spanSec;
 
@@ -1545,20 +1523,31 @@
       if (!best) return;
       const bestEp = best.epoch || (Date.parse(best.ts) / 1000);
       const snapX = chartMeta.pad.left + Math.max(0, Math.min(1, (bestEp - chartMeta.winStart) / chartMeta.spanSec)) * chartMeta.plotW;
-      drawChart(chartPoints, chartWindow, snapX, "line", chartBuckets);
+      drawChart(chartPoints, chartWindow, snapX);
 
+      const peakRow = (best.peak_w != null && best.peak_w > best.wall_w + 0.5)
+        ? `<div style="color:#e8edf5">Peak: ${best.peak_w.toFixed(1)} W</div>` : "";
       tooltipEl.innerHTML =
         `<div style="color:#8b95a5;margin-bottom:2px">${best.ts.replace("T", " ")}</div>` +
         `<div style="color:#38bdf8">Wall: <b>${best.wall_w.toFixed(1)} W</b></div>` +
+        peakRow +
         `<div style="color:#f59e0b">GPU: ${best.gpu_w.toFixed(1)} W</div>` +
         `<div style="color:#a78bfa">CPU: ${best.cpu_w.toFixed(1)} W</div>`;
       tooltipEl.style.display = "block";
-      tooltipEl.style.left = Math.min(rect.width - 150, Math.max(10, snapX + 12)) + "px";
+      tooltipEl.style.left = Math.min(rect.width - 155, Math.max(10, snapX + 12)) + "px";
       tooltipEl.style.top = "10px";
     });
     canvasEl.addEventListener("mouseleave", () => {
       tooltipEl.style.display = "none";
-      if (activeView === "overview") drawChart(chartPoints, chartWindow, null, chartMode, chartBuckets);
+      if (activeView === "overview") drawChart(chartPoints, chartWindow, null);
+    });
+
+    document.getElementById("fitToggleBtn").addEventListener("click", () => {
+      fitToData = !fitToData;
+      const btn = document.getElementById("fitToggleBtn");
+      btn.style.borderColor = fitToData ? "var(--accent)" : "";
+      btn.style.color = fitToData ? "var(--accent)" : "";
+      drawChart(chartPoints, chartWindow, null);
     });
 
     // --- Segmented Controls ---
@@ -1774,6 +1763,7 @@
     async function fetchStats() {
       const params = new URLSearchParams();
       params.set("range_hours", rangeHours);
+      if (selectedMonth) params.set("month", selectedMonth);
       const sd = document.getElementById("startDate").value;
       const ed = document.getElementById("endDate").value;
       if (sd) params.set("start", sd);
@@ -1901,8 +1891,39 @@
         document.getElementById("rateBadge").textContent = `${cur} ${data.tariff.effective_rate.toFixed(4)} / kWh`;
 
         // Micro-sparklines
-        renderSparkline("sparkToday", (data.series || []).slice(-24).map(p => p.wall_w), "#10b981");
+        renderSparkline("sparkToday", (data.spark_today || data.series || []).slice(-24).map(p => p.wall_w), "#10b981");
         renderSparkline("sparkMonth", (data.daily || []).slice(-14).map(d => d.kwh), "#38bdf8");
+
+        // Monthly Summary Selector & KPIs
+        const mSel = document.getElementById("monthSelect");
+        const availMonths = data.available_months || [];
+        const sm = data.selected_month || data.this_month;
+        if (mSel && availMonths.length > 0) {
+          const curOpts = [...mSel.options].map(o => o.value).join(",");
+          if (curOpts !== availMonths.join(",")) {
+            mSel.innerHTML = "";
+            availMonths.forEach(ym => mSel.add(new Option(`${fmtMonthLabel(ym)} (${ym})`, ym)));
+          }
+          if (sm?.month) {
+            selectedMonth = sm.month;
+            mSel.value = sm.month;
+          }
+        }
+        if (sm) {
+          document.getElementById("selMonthRangeLabel").textContent =
+            `${fmtMonthLabel(sm.month || "")} • ${sm.sample_count || 0} samples`;
+          document.getElementById("selMonthCost").textContent = fmtMoney(cur, sm.cost);
+          document.getElementById("selMonthRate").textContent =
+            `${fmtMoney(cur, sm.effective_rate)}/kWh${sm.fixed_cost > 0 ? ` (+${fmtMoney(cur, sm.fixed_cost)} fixed)` : ""}`;
+          document.getElementById("selMonthKwh").textContent = `${Number(sm.kwh || 0).toFixed(3)} kWh`;
+          document.getElementById("selMonthPeakOff").textContent =
+            `Peak ${Number(sm.peak_kwh || 0).toFixed(3)} • Off-Peak ${Number(sm.offpeak_kwh || 0).toFixed(3)} kWh`;
+          document.getElementById("selMonthAvgW").textContent = `${Number(sm.avg_wall_w || 0).toFixed(1)} W`;
+          document.getElementById("selMonthCompW").textContent =
+            `CPU ${Number(sm.avg_cpu_w || 0).toFixed(1)} W • GPU ${Number(sm.avg_gpu_w || 0).toFixed(1)} W • Peak ${Number(sm.max_wall_w || 0).toFixed(1)} W`;
+          document.getElementById("selMonthHours").textContent = `${Number(sm.tracked_hours || 0).toFixed(2)} h`;
+          document.getElementById("selMonthDays").textContent = `${sm.active_days ?? 0} active day(s)`;
+        }
 
         if (data.custom) {
           document.getElementById("customResult").innerHTML =
@@ -1927,22 +1948,50 @@
           `).join("");
         }
 
+        const mtbody = document.getElementById("monthlyTableBody");
+        if (data.monthly && data.monthly.length > 0) {
+          mtbody.innerHTML = data.monthly.map(m => `
+            <tr style="cursor:pointer;${m.month === selectedMonth ? "background:var(--accent-soft);" : ""}" onclick="selectSummaryMonth('${m.month}')">
+              <td><strong>${fmtMonthLabel(m.month)}</strong> <span style="color:var(--muted);font-size:0.75rem">(${m.month})</span></td>
+              <td class="num">${m.active_days} d</td>
+              <td class="num">${m.tracked_hours.toFixed(2)} h</td>
+              <td class="num">${m.avg_wall_w.toFixed(1)} W</td>
+              <td class="num">${m.avg_cpu_w.toFixed(1)} W</td>
+              <td class="num">${m.avg_gpu_w.toFixed(1)} W</td>
+              <td class="num">${m.max_wall_w.toFixed(1)} W</td>
+              <td class="num">${m.kwh.toFixed(4)} kWh</td>
+              <td class="num" style="color:var(--green);font-weight:600">${fmtMoney(cur, m.cost)}</td>
+            </tr>
+          `).join("");
+        } else if (mtbody) {
+          mtbody.innerHTML = `<tr><td colspan="9" style="color:var(--muted)">No monthly records yet.</td></tr>`;
+        }
+
         const h = data.health || {};
         document.getElementById("sidebarHealth").innerHTML =
           `WAL SQLite • ${data.backups_summary?.count ?? 0} backups<br/>` +
           `RAM: ${h.total_ram_mb ?? "--"} MB • ${h.sample_count ?? 0} pts`;
 
-        if (activeView === "overview") drawChart(data.series, data.series_window, null, data.chart_mode, data.series_buckets);
+        if (activeView === "overview") drawChart(data.series, data.series_window, null);
         else {
           chartPoints = data.series || [];
           chartWindow = data.series_window || null;
-          chartMode = data.chart_mode || "line";
-          chartBuckets = data.series_buckets || [];
         }
       } catch (err) {
         console.error(err);
       }
     }
+
+    function selectSummaryMonth(ym) {
+      selectedMonth = ym;
+      const mSel = document.getElementById("monthSelect");
+      if (mSel) mSel.value = ym;
+      fetchStats();
+    }
+    document.getElementById("monthSelect").addEventListener("change", e => {
+      selectedMonth = e.target.value;
+      fetchStats();
+    });
 
     function fmtLastSeen(epochSec, tsStr) {
       if (!epochSec) return "--";
