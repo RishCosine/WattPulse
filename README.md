@@ -41,7 +41,8 @@ Switch between 16 built-in utility presets or define custom Flat, Time-of-Use, o
 
 ## Key Highlights
 
-- **Ultra-Low RAM & CPU (~16–20 MB total):** Uses a compiled 64-bit C# sensor helper (`CpuSensorHelper.exe`) and direct `nvml.dll` bindings (`ctypes`)—no Electron wrapper and no background `powershell.exe` or `nvidia-smi.exe` polling processes.
+- **Standalone Native Desktop App:** Runs in its own dedicated Windows application (`WattPulse.exe` via embedded WebView2) with a dark native title bar and taskbar icon—never opens inside a Microsoft Edge browser window.
+- **Ultra-Low RAM & CPU (~16–20 MB background tracker):** Uses a compiled 64-bit C# sensor helper (`CpuSensorHelper.exe`) and direct `nvml.dll` bindings (`ctypes`)—no Electron bloat and no background `powershell.exe` or `nvidia-smi.exe` polling processes.
 - **Zero-Data-Loss Storage:** Saves your SQLite WAL database, config, and daily snapshots outside the app folder in **`%LOCALAPPDATA%\WattPulse\`**, with startup integrity verification (`PRAGMA quick_check`) and automatic `pre-import` / `pre-restore` safety backups.
 - **Global & Custom Tariff Engine:** Built-in presets for Malaysia (TNB RP4 tiers & ToU, Sabah SESB, Sarawak SEB), Singapore (SP Group), Indonesia (PLN), Thailand (MEA/PEA), Philippines (Meralco), US, UK, EU, Australia, and Japan—plus full **Custom / Special Case** support (any currency, Flat / ToU / Tiered blocks, surcharges, tax %, and fixed monthly fees).
 - **Detail Mode:** Attributes dynamic CPU & GPU watts to running apps, games, browsers, and `System & Idle` in hourly SQLite rollups (`app_hourly`).
@@ -78,7 +79,7 @@ A standard Windows GUI installer (**Publisher: RishCosine**)—no batch windows 
    - Automatically checks & installs Python 3.13 / LibreHardwareMonitor (`PawnIO`) if missing.
    - Extracts WattPulse to `C:\Program Files\WattPulse` (or your chosen folder).
    - Registers **WattPulse** directly in your **Start Menu & Windows Search**, **Desktop**, **`Win+R` → `wattpulse`**, optional Windows logon auto-start, and **Windows Settings → Apps → Installed Apps** (**Publisher: RishCosine**).
-4. Click **Finish** to launch **WattPulse** immediately!
+4. Click **Finish** to launch the standalone **WattPulse** desktop app immediately!
 
 ---
 

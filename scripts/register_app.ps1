@@ -43,7 +43,7 @@ $uninstallCmd = if (Test-Path $setupExe) { "`"$setupExe`" --uninstall" } else { 
 
 Set-ItemProperty -Path $uninstallKey -Name "DisplayName" -Value "WattPulse"
 Set-ItemProperty -Path $uninstallKey -Name "Publisher" -Value "RishCosine"
-Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "1.1.1"
+Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "1.2.0"
 Set-ItemProperty -Path $uninstallKey -Name "InstallLocation" -Value $installDir
 Set-ItemProperty -Path $uninstallKey -Name "InstallDate" -Value (Get-Date -Format 'yyyyMMdd')
 Set-ItemProperty -Path $uninstallKey -Name "DisplayIcon" -Value $iconLoc
@@ -51,7 +51,7 @@ Set-ItemProperty -Path $uninstallKey -Name "UninstallString" -Value $uninstallCm
 Set-ItemProperty -Path $uninstallKey -Name "URLInfoAbout" -Value "https://github.com/RishCosine/WattPulse"
 Set-ItemProperty -Path $uninstallKey -Name "NoModify" -Value 1 -Type DWord
 Set-ItemProperty -Path $uninstallKey -Name "NoRepair" -Value 1 -Type DWord
-Set-ItemProperty -Path $uninstallKey -Name "EstimatedSize" -Value 2048 -Type DWord
+Set-ItemProperty -Path $uninstallKey -Name "EstimatedSize" -Value 4096 -Type DWord
 
 # Windows App Paths registry entry (enables Win+R -> wattpulse)
 $appPathsKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WattPulse.exe"

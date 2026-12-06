@@ -43,15 +43,17 @@ Copy-Item "$repoDir\scripts\*.cs" "$stageDir\scripts\" -Force
 if (Test-Path "$repoDir\scripts\app.manifest") {
     Copy-Item "$repoDir\scripts\app.manifest" "$stageDir\scripts\" -Force
 }
+if (Test-Path "$repoDir\scripts\app_user.manifest") {
+    Copy-Item "$repoDir\scripts\app_user.manifest" "$stageDir\scripts\" -Force
+}
 if (Test-Path $icoPath) {
     Copy-Item $icoPath "$stageDir\assets\" -Force
 }
-if (Test-Path "$repoDir\bin\WattPulse.exe") {
-    Copy-Item "$repoDir\bin\WattPulse.exe" "$stageDir\bin\" -Force
-    Copy-Item "$repoDir\bin\WattPulse.exe" "$stageDir\" -Force
-}
-if (Test-Path "$repoDir\bin\CpuSensorHelper.exe") {
-    Copy-Item "$repoDir\bin\CpuSensorHelper.exe" "$stageDir\bin\" -Force
+foreach ($binFile in @("WattPulse.exe", "CpuSensorHelper.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll")) {
+    $srcBin = Join-Path "$repoDir\bin" $binFile
+    if (Test-Path $srcBin) {
+        Copy-Item $srcBin "$stageDir\bin\" -Force
+    }
 }
 
 Compress-Archive -Path "$stageDir\*" -DestinationPath $zipPath -Force

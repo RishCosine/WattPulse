@@ -48,12 +48,38 @@ if ($helperRunning -and (Test-Path $outExe)) {
     Write-Output "Built $outExe"
 }
 
-# 2. Build WattPulse.exe desktop launcher (with RishCosine metadata + icon)
+# 2. Ensure WebView2 assemblies & build WattPulse.exe standalone desktop app
+$ensureWv2 = Join-Path $PSScriptRoot "ensure_webview2.ps1"
+if (Test-Path $ensureWv2) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $ensureWv2
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 $launcherSrc = Join-Path $PSScriptRoot "WattPulseLauncher.cs"
 $launcherExe = Join-Path $binDir "WattPulse.exe"
-$launcherArgs = @("/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/out:$launcherExe")
-if ($icoFlag) { $launcherArgs += $icoFlag }
-$launcherArgs += $launcherSrc
-& $csc @launcherArgs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Write-Output "Built $launcherExe"
+$userManifest = Join-Path $PSScriptRoot "app_user.manifest"
+$wv2Core = Join-Path $binDir "Microsoft.Web.WebView2.Core.dll"
+$wv2WinForms = Join-Path $binDir "Microsoft.Web.WebView2.WinForms.dll"
+
+$appRunning = Get-Process -Name "WattPulse" -ErrorAction SilentlyContinue
+if ($appRunning -and (Test-Path $launcherExe)) {
+    Write-Output "WattPulse.exe is currently running; keeping existing binary."
+} else {
+    $launcherArgs = @(
+        "/nologo",
+        "/target:winexe",
+        "/platform:x64",
+        "/optimize+",
+        "/reference:System.Windows.Forms.dll",
+        "/reference:System.Drawing.dll",
+        "/reference:$wv2Core",
+        "/reference:$wv2WinForms",
+        "/out:$launcherExe"
+    )
+    if ($icoFlag) { $launcherArgs += $icoFlag }
+    if (Test-Path $userManifest) { $launcherArgs += "/win32manifest:$userManifest" }
+    $launcherArgs += $launcherSrc
+    & $csc @launcherArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Output "Built $launcherExe"
+}

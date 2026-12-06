@@ -25,5 +25,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\register_app.p
 
 echo.
 echo WattPulse is installed and running! Opening app window...
-start "" "%~dp0bin\WattPulse.exe"
+start "" explorer.exe "%~dp0bin\WattPulse.exe"
 pause

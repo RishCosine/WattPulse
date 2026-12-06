@@ -15,12 +15,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Compile WattPulse.exe launcher
+      - name: Compile WattPulse.exe standalone WebView2 app
         shell: powershell
         run: |
-          New-Item -ItemType Directory -Path bin -Force | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ensure_webview2.ps1
           $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\wattpulse.ico /out:bin\WattPulse.exe scripts\WattPulseLauncher.cs
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ `
+            /win32icon:assets\wattpulse.ico `
+            /win32manifest:scripts\app_user.manifest `
+            /reference:System.Windows.Forms.dll `
+            /reference:System.Drawing.dll `
+            /reference:bin\Microsoft.Web.WebView2.Core.dll `
+            /reference:bin\Microsoft.Web.WebView2.WinForms.dll `
+            /out:bin\WattPulse.exe `
+            scripts\WattPulseLauncher.cs
 
       - name: Package Windows x64 ZIP and GUI Setup EXE
         shell: powershell
@@ -28,10 +36,9 @@ jobs:
           New-Item -ItemType Directory -Path dist\WattPulse\bin, dist\WattPulse\web, dist\WattPulse\scripts, dist\WattPulse\assets -Force | Out-Null
           Copy-Item *.py, config.json, README.md, Install-WattPulse.bat, Uninstall-WattPulse.bat dist\WattPulse\
           Copy-Item web\index.html dist\WattPulse\web\
-          Copy-Item scripts\*.ps1, scripts\*.cs, scripts\app.manifest dist\WattPulse\scripts\
+          Copy-Item scripts\*.ps1, scripts\*.cs, scripts\*.manifest dist\WattPulse\scripts\
           Copy-Item assets\wattpulse.ico dist\WattPulse\assets\
-          Copy-Item bin\WattPulse.exe dist\WattPulse\bin\
-          Copy-Item bin\WattPulse.exe dist\WattPulse\
+          Copy-Item bin\WattPulse.exe, bin\Microsoft.Web.WebView2.Core.dll, bin\Microsoft.Web.WebView2.WinForms.dll, bin\WebView2Loader.dll dist\WattPulse\bin\
           Compress-Archive -Path dist\WattPulse\* -DestinationPath dist\WattPulse-Windows-x64.zip -Force
 
           $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"

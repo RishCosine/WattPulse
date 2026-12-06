@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("WattPulse")]
 [assembly: AssemblyCompany("RishCosine")]
 [assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 static class SetupTheme
 {
@@ -244,7 +244,7 @@ static class SetupTheme
         {
             key.SetValue("DisplayName", "WattPulse");
             key.SetValue("Publisher", "RishCosine");
-            key.SetValue("DisplayVersion", "1.1.1");
+            key.SetValue("DisplayVersion", "1.2.0");
             key.SetValue("InstallLocation", installDir);
             key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
             key.SetValue("DisplayIcon", iconLoc);
@@ -253,7 +253,7 @@ static class SetupTheme
             key.SetValue("URLInfoAbout", "https://github.com/RishCosine/WattPulse");
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-            key.SetValue("EstimatedSize", 2048, RegistryValueKind.DWord);
+            key.SetValue("EstimatedSize", 4096, RegistryValueKind.DWord);
         }
 
         using (RegistryKey apKey = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WattPulse.exe"))
@@ -331,7 +331,7 @@ class InstallForm : Form
         header.Controls.Add(title);
 
         Label sub = new Label();
-        sub.Text = "Version 1.1.1  •  Publisher: RishCosine";
+        sub.Text = "Version 1.2.0  •  Publisher: RishCosine";
         sub.Font = new Font("Segoe UI", 8.8f);
         sub.ForeColor = SetupTheme.Muted;
         sub.Location = new Point(70, 38);
@@ -537,7 +537,14 @@ class InstallForm : Form
                 string exe = Path.Combine(_txtPath.Text.Trim(), "bin", "WattPulse.exe");
                 if (File.Exists(exe))
                 {
-                    try { Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = _txtPath.Text.Trim() }); } catch { }
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo("explorer.exe", "\"" + exe + "\"") { UseShellExecute = false });
+                    }
+                    catch
+                    {
+                        try { Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = _txtPath.Text.Trim() }); } catch { }
+                    }
                 }
             }
             Close();

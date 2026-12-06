@@ -1,49 +1,279 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WattPulse")]
 [assembly: AssemblyDescription("WattPulse PC Power & Electricity Cost Monitor")]
 [assembly: AssemblyProduct("WattPulse")]
 [assembly: AssemblyCompany("RishCosine")]
 [assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
-class WattPulseLauncher
+static class NativeWin32
 {
-    private const string Url = "http://127.0.0.1:8765";
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string AppID);
 
-    [STAThread]
-    static void Main()
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    public static void EnableDarkTitleBar(IntPtr handle)
     {
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        string appDir = File.Exists(Path.Combine(baseDir, "tracker.py"))
-            ? baseDir
-            : Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar)).FullName;
-
-        if (!IsServerAlive())
+        if (handle == IntPtr.Zero) return;
+        int dark = 1;
+        // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 11 / 10 20H1+), 19 = older Windows 10 builds
+        if (DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int)) != 0)
         {
-            StartTracker(appDir);
-            for (int i = 0; i < 20; i++)
+            DwmSetWindowAttribute(handle, 19, ref dark, sizeof(int));
+        }
+    }
+}
+
+class WattPulseMainForm : Form
+{
+    private const string BaseUrl = "http://127.0.0.1:8765";
+    private const string DefaultTitle = "WattPulse \u2022 PC Power & Electricity Monitor";
+
+    private readonly string _appDir;
+    private readonly WebView2 _webView;
+    private readonly Label _loadingLabel;
+
+    public WattPulseMainForm(string appDir)
+    {
+        _appDir = appDir;
+
+        Text = DefaultTitle;
+        Size = new Size(1320, 860);
+        MinimumSize = new Size(960, 620);
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Color.FromArgb(13, 15, 18);
+        ForeColor = Color.FromArgb(232, 237, 245);
+        Font = new Font("Segoe UI", 10f);
+
+        TryLoadIcon();
+
+        _loadingLabel = new Label();
+        _loadingLabel.Text = "Starting WattPulse\u2026";
+        _loadingLabel.AutoSize = false;
+        _loadingLabel.Dock = DockStyle.Fill;
+        _loadingLabel.TextAlign = ContentAlignment.MiddleCenter;
+        _loadingLabel.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+        _loadingLabel.ForeColor = Color.FromArgb(148, 163, 184);
+        _loadingLabel.BackColor = Color.FromArgb(13, 15, 18);
+
+        _webView = new WebView2();
+        _webView.Dock = DockStyle.Fill;
+        _webView.DefaultBackgroundColor = Color.FromArgb(13, 15, 18);
+
+        Controls.Add(_webView);
+        Controls.Add(_loadingLabel);
+        _loadingLabel.BringToFront();
+
+        Shown += OnFormShown;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        NativeWin32.EnableDarkTitleBar(Handle);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        try
+        {
+            if (_webView != null)
             {
-                if (IsServerAlive()) break;
-                Thread.Sleep(250);
+                _webView.Dispose();
             }
         }
+        catch { }
+        base.OnFormClosed(e);
+    }
 
-        OpenAppWindow();
+    private void TryLoadIcon()
+    {
+        try
+        {
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            return;
+        }
+        catch { }
+
+        try
+        {
+            string icoPath = Path.Combine(_appDir, "assets", "wattpulse.ico");
+            if (File.Exists(icoPath))
+            {
+                Icon = new Icon(icoPath);
+            }
+        }
+        catch { }
+    }
+
+    private async void OnFormShown(object sender, EventArgs e)
+    {
+        Shown -= OnFormShown;
+        await InitializeWebViewAsync();
+    }
+
+    private async Task InitializeWebViewAsync()
+    {
+        try
+        {
+            string userDataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WattPulse",
+                "WebView2"
+            );
+            Directory.CreateDirectory(userDataDir);
+
+            // Ensure WinForms control HWND exists before attaching WebView2 controller
+            _webView.CreateControl();
+            IntPtr unusedHandle = _webView.Handle;
+
+            // Start/verify backend concurrently while WebView2 runtime spins up
+            Task backendTask = EnsureBackendRunningAsync();
+
+            CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir, null);
+            await _webView.EnsureCoreWebView2Async(env);
+
+            CoreWebView2 core = _webView.CoreWebView2;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = true;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = true;
+            core.Settings.AreDevToolsEnabled = true;
+
+            core.NewWindowRequested += OnNewWindowRequested;
+            core.NavigationStarting += OnNavigationStarting;
+            core.NavigationCompleted += OnNavigationCompleted;
+            core.DocumentTitleChanged += OnDocumentTitleChanged;
+
+            await backendTask;
+
+            core.Navigate(BaseUrl);
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            HandleFallback("Microsoft Edge WebView2 Runtime was not found on this PC.");
+        }
+        catch (Exception ex)
+        {
+            HandleFallback("Could not initialize WattPulse desktop window:\n" + ex.Message);
+        }
+    }
+
+    private void OnNewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        if (IsLocalAppUri(e.Uri))
+        {
+            e.Handled = true;
+            _webView.CoreWebView2.Navigate(e.Uri);
+        }
+        else
+        {
+            e.Handled = true;
+            OpenExternalUri(e.Uri);
+        }
+    }
+
+    private void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!IsAllowedInAppUri(e.Uri))
+        {
+            e.Cancel = true;
+            OpenExternalUri(e.Uri);
+        }
+    }
+
+    private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        _loadingLabel.Visible = false;
+        _webView.BringToFront();
+        _webView.Focus();
+    }
+
+    private void OnDocumentTitleChanged(object sender, object e)
+    {
+        if (_webView.CoreWebView2 != null)
+        {
+            string title = _webView.CoreWebView2.DocumentTitle;
+            if (!string.IsNullOrEmpty(title))
+            {
+                Text = title;
+            }
+        }
+    }
+
+    private static bool IsLocalAppUri(string uri)
+    {
+        if (string.IsNullOrEmpty(uri)) return false;
+        return uri.StartsWith("http://127.0.0.1:8765", StringComparison.OrdinalIgnoreCase)
+            || uri.StartsWith("http://localhost:8765", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAllowedInAppUri(string uri)
+    {
+        if (string.IsNullOrEmpty(uri)) return true;
+        if (IsLocalAppUri(uri)) return true;
+        return uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase)
+            || uri.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)
+            || uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void OpenExternalUri(string uri)
+    {
+        if (string.IsNullOrEmpty(uri)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private Task EnsureBackendRunningAsync()
+    {
+        return Task.Run(() =>
+        {
+            if (IsServerAlive()) return;
+            StartTracker(_appDir);
+            for (int i = 0; i < 30; i++)
+            {
+                if (IsServerAlive()) break;
+                Thread.Sleep(200);
+            }
+        });
     }
 
     private static bool IsServerAlive()
     {
         try
         {
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(Url + "/api/stats");
-            req.Timeout = 300;
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(BaseUrl + "/api/stats");
+            req.Timeout = 350;
             req.Method = "GET";
             using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
             {
@@ -79,29 +309,127 @@ class WattPulseLauncher
         }
     }
 
-    private static void OpenAppWindow()
+    private void HandleFallback(string message)
     {
-        string[] browserCandidates = new string[]
+        DialogResult dr = MessageBox.Show(
+            message + "\n\nOpen WattPulse dashboard (" + BaseUrl + ") in your default browser instead?",
+            "WattPulse Desktop",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning
+        );
+        if (dr == DialogResult.Yes)
         {
-            @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-            @"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
-        };
+            OpenExternalUri(BaseUrl);
+        }
+        Close();
+    }
+}
 
-        foreach (string exe in browserCandidates)
+static class WattPulseProgram
+{
+    private static bool IsRunningElevated()
+    {
+        try
         {
-            if (File.Exists(exe))
+            WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            if (identity == null) return false;
+            WindowsPrincipal principal = new WindowsPrincipal(identity);
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        bool allowElevated = false;
+        if (args != null)
+        {
+            foreach (string a in args)
             {
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = exe;
-                psi.Arguments = "--app=" + Url + " --window-size=1280,840";
-                psi.UseShellExecute = false;
-                Process.Start(psi);
-                return;
+                if (string.Equals(a, "--allow-elevated", StringComparison.OrdinalIgnoreCase))
+                {
+                    allowElevated = true;
+                    break;
+                }
             }
         }
 
-        Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
+        if (!allowElevated && IsRunningElevated())
+        {
+            try
+            {
+                if (Process.GetProcessesByName("explorer").Length > 0)
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + Application.ExecutablePath + "\"");
+                    psi.UseShellExecute = false;
+                    Process.Start(psi);
+                    return;
+                }
+            }
+            catch { }
+        }
+
+        try
+        {
+            NativeWin32.SetCurrentProcessExplicitAppUserModelID("RishCosine.WattPulse");
+        }
+        catch { }
+
+        bool createdNew;
+        using (Mutex instanceMutex = new Mutex(true, "Local\\RishCosine_WattPulse_DesktopApp", out createdNew))
+        {
+            if (!createdNew)
+            {
+                FocusExistingWindow();
+                return;
+            }
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string appDir = File.Exists(Path.Combine(baseDir, "tracker.py"))
+                ? baseDir
+                : Directory.GetParent(baseDir.TrimEnd(Path.DirectorySeparatorChar)).FullName;
+
+            Application.Run(new WattPulseMainForm(appDir));
+            GC.KeepAlive(instanceMutex);
+        }
+
+        Environment.Exit(0);
+    }
+
+    private static void FocusExistingWindow()
+    {
+        try
+        {
+            int currentPid = Process.GetCurrentProcess().Id;
+            Process[] procs = Process.GetProcessesByName("WattPulse");
+            foreach (Process p in procs)
+            {
+                if (p.Id == currentPid) continue;
+                IntPtr h = p.MainWindowHandle;
+                if (h != IntPtr.Zero)
+                {
+                    if (NativeWin32.IsIconic(h))
+                        NativeWin32.ShowWindow(h, 9);
+                    NativeWin32.SetForegroundWindow(h);
+                    return;
+                }
+            }
+        }
+        catch { }
+
+        IntPtr byTitle = NativeWin32.FindWindow(null, "WattPulse \u2022 PC Power & Electricity Monitor");
+        if (byTitle != IntPtr.Zero)
+        {
+            if (NativeWin32.IsIconic(byTitle))
+                NativeWin32.ShowWindow(byTitle, 9);
+            NativeWin32.SetForegroundWindow(byTitle);
+        }
     }
 }
