@@ -2,21 +2,30 @@
 
 # ⚡ WattPulse
 
-**Lightweight PC Power Monitor, Per-App Wattage Profiler & Global Electricity Cost Calculator**
+**Know Exactly What Your PC Costs on Your Electricity Bill — Automatically & Effortlessly**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
 [![Publisher](https://img.shields.io/badge/Publisher-RishCosine-6366f1?style=flat-square)](#feedback-about-the-developer--support)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)](https://www.python.org/downloads/)
-[![RAM Footprint](https://img.shields.io/badge/RAM%20Usage-~16--20%20MB-10b981?style=flat-square)](#key-highlights)
+[![RAM Usage](https://img.shields.io/badge/RAM%20Usage-~16--20%20MB-10b981?style=flat-square)](#key-highlights)
 [![Latest Release](https://img.shields.io/badge/Download-WattPulse--Setup.exe-22c55e?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
 
-[Download Latest Release](https://github.com/RishCosine/WattPulse/releases/latest) • [Installation Guide](#installation-guide) • [Screenshots](#screenshots) • [Tariffs & Calibration](#how-wattage--cost-are-calculated) • [Data Safety](#data-backup-import--export)
+[Download](https://github.com/RishCosine/WattPulse/releases/latest) • [Installation](#installation-guide) • [Screenshots](#screenshots) • [Tariffs & Calibration](#how-wattage--cost-are-calculated) • [Data Safety](#data-backup-import--export) • [Support](#feedback-about-the-developer--support)
 
 </div>
 
 ---
 
-**WattPulse** continuously measures your PC's live **CPU + GPU + estimated wall wattage**, tracks which **apps and games** consume the most power (**Detail Mode**), protects your history in persistent SQLite storage with automatic daily backups, and calculates real electricity bills for **Malaysia (TNB / SESB / SEB)**, **Singapore**, **US**, **UK**, **EU**, **Australia**, **Japan**, or any **Custom / Special Case** tariff.
+### Why WattPulse? (The Problem It Solves)
+
+Most PC users have no idea how much their desktop actually adds to their monthly electricity bill—or whether a game, browser, or background app is quietly driving up power draw. Buying physical smart plugs only shows total outlet watts (never per-app usage or tiered utility rates), and heavy monitoring suites waste CPU and RAM just to display raw numbers.
+
+**WattPulse** solves this in seconds with a clean, lightweight Windows app that turns real hardware power readings directly into your real electricity bill:
+
+- **Always-On Background Tracking:** Starts automatically when you boot Windows and keeps measuring wattage and cost silently (~16–20 MB RAM)—even when you close the app window.
+- **Real Electricity Bills, Not Just Watts:** Converts live CPU, GPU, and estimated wall draw (with 80 PLUS PSU efficiency curves) into **daily, monthly, and projected costs** for **Malaysia (TNB / SESB / SEB)**, **Singapore**, **US**, **UK**, **EU**, **Australia**, **Japan**, or any **Custom / Special Case** tariff.
+- **Per-App & Game Breakdown (Detail Mode):** Pinpoints which games, browsers, and apps consume the most **Watt-hours (`Wh` / `kWh`)** and money per hour.
+- **Simple One-Click Setup & Zero Data Loss:** Install via a standard Windows setup wizard (`WattPulse-Setup.exe`), launch as a standalone native desktop app, and keep your history safe with automatic daily SQLite backups.
 
 ---
 
