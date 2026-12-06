@@ -17,8 +17,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyProduct("WattPulse")]
 [assembly: AssemblyCompany("RishCosine")]
 [assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 static class NativeWin32
 {
@@ -66,8 +66,11 @@ class WattPulseMainForm : Form
         _appDir = appDir;
 
         Text = DefaultTitle;
-        Size = new Size(1320, 860);
-        MinimumSize = new Size(960, 620);
+        Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+        int initW = Math.Min(1280, (int)(wa.Width * 0.92));
+        int initH = Math.Min(820, (int)(wa.Height * 0.90));
+        Size = new Size(Math.Max(640, initW), Math.Max(480, initH));
+        MinimumSize = new Size(Math.Min(720, Math.Max(480, wa.Width - 40)), Math.Min(520, Math.Max(400, wa.Height - 40)));
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(13, 15, 18);
         ForeColor = Color.FromArgb(232, 237, 245);
