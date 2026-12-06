@@ -5,9 +5,10 @@
 **Lightweight PC Power Monitor, Per-App Wattage Profiler & Global Electricity Cost Calculator**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
+[![Publisher](https://img.shields.io/badge/Publisher-RishCosine-6366f1?style=flat-square)](#feedback-about-the-developer--support)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)](https://www.python.org/downloads/)
 [![RAM Footprint](https://img.shields.io/badge/RAM%20Usage-~16--20%20MB-10b981?style=flat-square)](#key-highlights)
-[![Latest Release](https://img.shields.io/badge/Download-WattPulse--Windows--x64.zip-22c55e?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
+[![Latest Release](https://img.shields.io/badge/Download-WattPulse--Setup.exe-22c55e?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
 
 [Download Latest Release](https://github.com/RishCosine/WattPulse/releases/latest) • [Installation Guide](#installation-guide) • [Screenshots](#screenshots) • [Tariffs & Calibration](#how-wattage--cost-are-calculated) • [Data Safety](#data-backup-import--export)
 
@@ -66,21 +67,29 @@ Switch between 16 built-in utility presets or define custom Flat, Time-of-Use, o
 
 ---
 
-### Option 1: One-Click Windows Installer (Recommended)
+### Option 1: Windows Setup Wizard — `WattPulse-Setup.exe` (Recommended)
 
-1. **Download** **`WattPulse-Windows-x64.zip`** from the [**Latest Release**](https://github.com/RishCosine/WattPulse/releases/latest).
-2. **Extract** the ZIP to a permanent folder on your PC (for example, `C:\Apps\WattPulse`).
-   > *Tip: Avoid running directly from `Temp` or inside the ZIP preview—extract the full folder first.*
-3. **Double-click `Install-WattPulse.bat`** and click **Yes** on the Administrator (UAC) prompt.
-   - Checks & installs **LibreHardwareMonitor** (and its `PawnIO` sensor driver) via `winget` if not already installed.
-   - Compiles the lightweight native helpers (`bin\CpuSensorHelper.exe` and `bin\WattPulse.exe`).
-   - Registers the **`PCWattageTracker`** Windows Scheduled Task so tracking starts automatically on logon (silently in the background, elevated for sensor access).
-   - Creates a **WattPulse** shortcut on your Desktop and opens the app window.
-4. **Done!** Launch anytime from your **Desktop shortcut** (`WattPulse`) or open **http://127.0.0.1:8765** in any browser.
+A standard Windows GUI installer (**Publisher: RishCosine**)—no batch windows or terminal commands needed:
+
+1. **Download** **`WattPulse-Setup.exe`** from the [**Latest Release**](https://github.com/RishCosine/WattPulse/releases/latest).
+2. **Run `WattPulse-Setup.exe`** and click **Yes** on the Administrator (UAC) prompt.
+   > *If Windows SmartScreen shows "Windows protected your PC" (normal for unsigned open-source `.exe` installers), click **More info** → **Run anyway**.*
+3. Follow the 4-step Setup Wizard (**Welcome → Install Location & Options → Installing → Finish**):
+   - Automatically checks & installs Python 3.13 / LibreHardwareMonitor (`PawnIO`) if missing.
+   - Extracts WattPulse to `C:\Program Files\WattPulse` (or your chosen folder).
+   - Registers Desktop & Start Menu shortcuts, optional Windows logon auto-start, and adds **WattPulse (Publisher: RishCosine)** to Windows **Settings → Apps → Installed Apps**.
+4. Click **Finish** to launch **WattPulse** immediately!
 
 ---
 
-### Option 2: Install from Source (Git Clone)
+### Option 2: Portable ZIP (`WattPulse-Windows-x64.zip`)
+
+1. Download **`WattPulse-Windows-x64.zip`** from [**Releases**](https://github.com/RishCosine/WattPulse/releases/latest) and extract it to a permanent folder (e.g., `C:\Apps\WattPulse`).
+2. Double-click **`Install-WattPulse.bat`** (approve UAC), then launch **`WattPulse`** from your Desktop shortcut or open **http://127.0.0.1:8765**.
+
+---
+
+### Option 3: Install from Source (Git Clone)
 
 Open **PowerShell as Administrator** and run:
 
@@ -105,8 +114,8 @@ python tracker.py run
 
 ### Updating & Uninstalling
 
-- **Updating:** Extract the new release ZIP over your app folder and run `Install-WattPulse.bat` again. Your database and settings in **`%LOCALAPPDATA%\WattPulse\`** are never overwritten.
-- **Uninstalling:** Double-click **`Uninstall-WattPulse.bat`** (or run `scripts\uninstall_autostart.ps1` as Administrator) to remove the background Scheduled Task and Desktop shortcut. Your saved history in `%LOCALAPPDATA%\WattPulse\` is preserved unless you delete it manually.
+- **Updating:** Run the new `WattPulse-Setup.exe` (or extract the new ZIP). Your database and settings in **`%LOCALAPPDATA%\WattPulse\`** are never overwritten.
+- **Uninstalling:** Open **Windows Settings → Apps → Installed Apps**, search **WattPulse** (Publisher: `RishCosine`), and click **Uninstall** (or use the Start Menu shortcut). You can choose whether to keep or delete your saved history in `%LOCALAPPDATA%\WattPulse\`.
 
 ---
 

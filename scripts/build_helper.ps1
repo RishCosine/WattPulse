@@ -33,16 +33,27 @@ if (-not (Test-Path $csc)) {
     exit 1
 }
 
-# 1. Build CpuSensorHelper.exe
+$icoPath = Join-Path $repoDir "assets\wattpulse.ico"
+$icoFlag = if (Test-Path $icoPath) { "/win32icon:$icoPath" } else { $null }
+
+# 1. Build CpuSensorHelper.exe (skip if locked by active background monitor)
 $src = Join-Path $PSScriptRoot "CpuSensorHelper.cs"
 $outExe = Join-Path $binDir "CpuSensorHelper.exe"
-& $csc /nologo /platform:x64 /optimize+ "/reference:$LhmDllPath" "/out:$outExe" "$src"
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Write-Output "Built $outExe"
+$helperRunning = Get-Process -Name "CpuSensorHelper" -ErrorAction SilentlyContinue
+if ($helperRunning -and (Test-Path $outExe)) {
+    Write-Output "CpuSensorHelper.exe is currently running; keeping existing binary."
+} else {
+    & $csc /nologo /platform:x64 /optimize+ "/reference:$LhmDllPath" "/out:$outExe" "$src"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Output "Built $outExe"
+}
 
-# 2. Build WattPulse.exe desktop launcher
+# 2. Build WattPulse.exe desktop launcher (with RishCosine metadata + icon)
 $launcherSrc = Join-Path $PSScriptRoot "WattPulseLauncher.cs"
 $launcherExe = Join-Path $binDir "WattPulse.exe"
-& $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$launcherExe" "$launcherSrc"
+$launcherArgs = @("/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/out:$launcherExe")
+if ($icoFlag) { $launcherArgs += $icoFlag }
+$launcherArgs += $launcherSrc
+& $csc @launcherArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Output "Built $launcherExe"

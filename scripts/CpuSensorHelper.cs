@@ -8,6 +8,14 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
 
+[assembly: AssemblyTitle("WattPulse CPU Sensor Helper")]
+[assembly: AssemblyDescription("Native CPU RAPL Power Telemetry Helper")]
+[assembly: AssemblyProduct("WattPulse")]
+[assembly: AssemblyCompany("RishCosine")]
+[assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+
 class CpuSensorHelper
 {
     private static string _lhmDir = "";

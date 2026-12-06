@@ -20,20 +20,35 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path bin -Force | Out-Null
           $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /out:bin\WattPulse.exe scripts\WattPulseLauncher.cs
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets\wattpulse.ico /out:bin\WattPulse.exe scripts\WattPulseLauncher.cs
 
-      - name: Package Windows x64 ZIP
+      - name: Package Windows x64 ZIP and GUI Setup EXE
         shell: powershell
         run: |
-          New-Item -ItemType Directory -Path dist\WattPulse\bin, dist\WattPulse\web, dist\WattPulse\scripts -Force | Out-Null
+          New-Item -ItemType Directory -Path dist\WattPulse\bin, dist\WattPulse\web, dist\WattPulse\scripts, dist\WattPulse\assets -Force | Out-Null
           Copy-Item *.py, config.json, README.md, Install-WattPulse.bat, Uninstall-WattPulse.bat dist\WattPulse\
           Copy-Item web\index.html dist\WattPulse\web\
-          Copy-Item scripts\*.ps1, scripts\*.cs dist\WattPulse\scripts\
+          Copy-Item scripts\*.ps1, scripts\*.cs, scripts\app.manifest dist\WattPulse\scripts\
+          Copy-Item assets\wattpulse.ico dist\WattPulse\assets\
           Copy-Item bin\WattPulse.exe dist\WattPulse\bin\
           Copy-Item bin\WattPulse.exe dist\WattPulse\
           Compress-Archive -Path dist\WattPulse\* -DestinationPath dist\WattPulse-Windows-x64.zip -Force
 
-      - name: Upload Release Asset
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ `
+            /win32icon:assets\wattpulse.ico `
+            /win32manifest:scripts\app.manifest `
+            /reference:System.Windows.Forms.dll `
+            /reference:System.Drawing.dll `
+            /reference:System.IO.Compression.dll `
+            /reference:System.IO.Compression.FileSystem.dll `
+            /resource:dist\WattPulse-Windows-x64.zip,WattPulse.payload.zip `
+            /out:dist\WattPulse-Setup.exe `
+            scripts\WattPulseSetup.cs
+
+      - name: Upload Release Assets
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/WattPulse-Windows-x64.zip
+          files: |
+            dist/WattPulse-Setup.exe
+            dist/WattPulse-Windows-x64.zip

@@ -2,7 +2,16 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using System.Threading;
+
+[assembly: AssemblyTitle("WattPulse")]
+[assembly: AssemblyDescription("WattPulse PC Power & Electricity Cost Monitor")]
+[assembly: AssemblyProduct("WattPulse")]
+[assembly: AssemblyCompany("RishCosine")]
+[assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 class WattPulseLauncher
 {
