@@ -1,40 +1,40 @@
-# PC Wattage & Malaysia TNB Cost Tracker
+# WattPulse — PC Wattage & Global Electricity Cost Tracker
 
-A lightweight, zero-dependency Python + PowerShell system that continuously logs your PC's live power usage into SQLite and calculates your electricity cost in **MYR (RM)** under Malaysia's **TNB RP4 residential tariff** (effective July 2025 – Dec 2027).
+A lightweight, low-RAM Python + C# system that continuously measures your PC's live wattage, attributes power per app/game (**Detail Mode**), and calculates electricity costs across **any region** or custom tariff.
 
-## How It Measures Power
-- **CPU Package Power:** Read directly from `LibreHardwareMonitorLib.dll` (via PawnIO) in a persistent PowerShell stream.
-- **GPU Power:** Read from `nvidia-smi` (falls back to `nvidia-smi -q -d POWER` power samples when `power.draw` returns `[N/A]`).
-- **Estimated Wall Power:** `(CPU_W + GPU_W + system_overhead_watts) / psu_efficiency` (configurable in `config.json`).
+## Key Features
+- **Low-RAM Native Sensors:**
+  - **CPU Package Power** via a compiled 64-bit C# helper (`bin/CpuSensorHelper.exe`) using `LibreHardwareMonitorLib.dll` (no heavy PowerShell runtime).
+  - **GPU Power & Per-Process Utilization** directly via `nvml.dll` (`ctypes`, zero `nvidia-smi.exe` process spawning).
+- **Accurate Wall Estimation:** Load-dependent **80 PLUS PSU efficiency curves** (`Standard`, `Bronze`, `Silver`, `Gold`, `Platinum`, or fixed) + configurable base system overhead and calibration multiplier.
+- **Global & Custom Tariff Engine:**
+  - Built-in presets for **Malaysia** (TNB RP4 tiers & Time-of-Use, Sabah SESB, Sarawak SEB), **Singapore**, **Indonesia**, **Thailand**, **Philippines**, **US**, **UK**, **EU**, **Australia**, and **Japan**.
+  - **Custom / Special Case** mode supporting any currency, Flat rate, Time-of-Use (Peak/Off-Peak by timestamp), Progressive Tiered blocks (with household baseline kWh), surcharges (AFA/ICPT), tax %, and fixed monthly fee.
+- **Detail Mode:** Win32 + NVML per-app/game/browser/system attribution stored in hourly SQLite rollups (`app_hourly`).
 
 ## Usage
 
-### Run manually (with local web dashboard)
-Run from an **Administrator** terminal (required for CPU RAPL sensors):
+### Auto-start in background on Windows logon (Recommended)
+Run once from an **Administrator** PowerShell terminal:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1
+```
+Open the dashboard at **http://127.0.0.1:8765**.
+
+### Run manually
+From an **Administrator** terminal:
 ```powershell
 python tracker.py run
 ```
-Open the live dashboard at **http://127.0.0.1:8765**.
 
-### Print CLI report anytime
+### Print CLI Report
 ```powershell
 python tracker.py report
-python tracker.py report --start 2026-12-01 --end 2026-12-31
-python tracker.py report --tier above_1500
+python tracker.py report --details
+python tracker.py report --preset sg_sp --start 2026-12-01 --end 2026-12-31
 ```
 
-### Auto-start in background on Windows logon
-Run once from an **Administrator** PowerShell terminal:
+### Remove auto-start
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall_autostart.ps1
 ```
-To remove the background task:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_autostart.ps1
-```
-
-## Configuration (`config.json`)
-- `poll_interval_seconds`: How often to sample & save to SQLite (default `10`).
-- `system_overhead_watts`: Estimated motherboard, RAM, SSD, and fan draw (default `18.0` W).
-- `psu_efficiency`: Estimated PSU efficiency at typical load (default `0.88`).
-- `tnb_tariff`: Malaysia TNB RP4 rates (`under_800`, `801_to_1500`, `above_1500`, plus optional `afa_rm_per_kwh`).

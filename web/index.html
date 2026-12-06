@@ -3,281 +3,706 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PC Wattage &amp; TNB Cost Tracker</title>
+  <title>WattPulse • PC Power &amp; Electricity Cost</title>
   <style>
     :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
+      --bg: #0b1120;
+      --surface: #111827;
+      --card: #172033;
+      --card-hover: #1d283f;
+      --border: #26334d;
+      --text: #f1f5f9;
+      --muted: #8b9bb4;
       --accent: #38bdf8;
       --green: #34d399;
       --amber: #fbbf24;
       --purple: #a78bfa;
-      --red: #f87171;
+      --rose: #fb7185;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #16223b 0%, var(--bg) 55%);
       color: var(--text);
-      padding: 24px;
+      min-height: 100vh;
+      padding: 22px 24px 36px;
       line-height: 1.5;
     }
     .container { max-width: 1120px; margin: 0 auto; }
+
+    /* Header */
     header {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 16px;
-      margin-bottom: 24px;
+      gap: 14px;
+      margin-bottom: 20px;
     }
-    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
-    .subtitle { color: var(--muted); font-size: 0.875rem; }
-    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    select, input[type="date"], button, a.btn {
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 38px; height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(52,211,153,0.18));
+      border: 1px solid rgba(56,189,248,0.35);
+      display: grid; place-items: center;
+      font-size: 1.15rem;
+    }
+    h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
+    .status-line {
+      display: flex; align-items: center; gap: 8px;
+      color: var(--muted); font-size: 0.82rem;
+    }
+    .pulse-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+    .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    /* Controls */
+    select, input, button, a.btn {
       background: var(--card);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 8px 12px;
-      font-size: 0.875rem;
+      font-size: 0.85rem;
+      font-family: inherit;
       text-decoration: none;
-      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
     }
-    button:hover, a.btn:hover { border-color: var(--accent); }
+    select:focus, input:focus { outline: none; border-color: var(--accent); }
+    button, a.btn { cursor: pointer; }
+    button:hover, a.btn:hover { border-color: var(--accent); background: var(--card-hover); }
+    button.primary {
+      background: linear-gradient(135deg, #0284c7, #0ea5e9);
+      border-color: transparent;
+      color: #fff;
+      font-weight: 600;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+
+    /* Tabs */
+    .tabs {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 4px;
+      gap: 4px;
+      margin-bottom: 20px;
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 7px 16px;
+      border-radius: 7px;
+      font-size: 0.86rem;
+      font-weight: 500;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255,255,255,0.03); }
+    .tab-btn.active {
+      background: var(--card);
+      color: var(--text);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Hero Live Card */
+    .hero {
+      background: linear-gradient(135deg, rgba(23,32,51,0.98), rgba(17,24,39,0.98));
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+    }
+    .hero-top {
+      display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center;
+      gap: 16px; margin-bottom: 14px;
+    }
+    .hero-watts {
+      font-size: 2.35rem; font-weight: 800;
+      letter-spacing: -0.03em; color: var(--accent);
+      line-height: 1.1;
+    }
+    .hero-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 4px; }
+    .hero-pills { display: flex; flex-wrap: wrap; gap: 10px; }
+    .pill {
+      background: rgba(15,23,42,0.7);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 14px;
+      min-width: 132px;
+    }
+    .pill-title { font-size: 0.74rem; color: var(--muted); }
+    .pill-val { font-size: 1.05rem; font-weight: 700; margin-top: 2px; }
+    .pill-sub { font-size: 0.72rem; color: var(--muted); }
+
+    .stack-bar {
+      height: 8px; border-radius: 999px;
+      background: #0f172a; overflow: hidden;
+      display: flex; gap: 2px;
+    }
+    .stack-seg { height: 100%; transition: width 0.35s ease; }
+
+    /* Grid Cards */
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 16px;
-      margin-bottom: 20px;
+      grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
     }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 18px;
+      padding: 16px 18px;
     }
-    .card-label {
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--muted);
-      margin-bottom: 6px;
-    }
-    .card-value {
-      font-size: 1.75rem;
-      font-weight: 700;
-    }
-    .card-sub {
-      font-size: 0.82rem;
-      color: var(--muted);
-      margin-top: 6px;
-    }
-    .accent { color: var(--accent); }
+    .card-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 6px; }
+    .card-value { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .card-sub { font-size: 0.8rem; color: var(--muted); margin-top: 5px; }
     .green { color: var(--green); }
+    .accent { color: var(--accent); }
     .amber { color: var(--amber); }
     .purple { color: var(--purple); }
+
+    /* Sections */
     .section {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 20px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
     }
     .section-header {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 14px;
+      display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 14px;
     }
-    h2 { font-size: 1.05rem; font-weight: 600; }
-    canvas {
-      width: 100%;
-      height: 220px;
-      display: block;
+    h2 { font-size: 1rem; font-weight: 600; }
+
+    /* Segmented pills */
+    .seg-group {
+      display: inline-flex;
+      background: rgba(15,23,42,0.6);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px; gap: 2px;
     }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.88rem;
+    .seg-btn {
+      background: transparent; border: none;
+      color: var(--muted); padding: 5px 10px;
+      border-radius: 6px; font-size: 0.78rem; font-weight: 500;
     }
-    th, td {
-      text-align: left;
-      padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
+    .seg-btn.active { background: var(--accent); color: #0b1120; font-weight: 700; }
+
+    /* Chart */
+    .chart-wrap { position: relative; width: 100%; height: 225px; }
+    canvas { width: 100%; height: 100%; display: block; }
+    .chart-tooltip {
+      position: absolute; pointer-events: none;
+      background: rgba(11, 17, 32, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 0.78rem;
+      display: none;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+      z-index: 10;
     }
-    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+
+    /* Tables */
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em; }
     td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 0.75rem;
-      background: rgba(56, 189, 248, 0.15);
-      color: var(--accent);
+    tbody tr:hover { background: rgba(255,255,255,0.02); }
+
+    /* Badges */
+    .cat-badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 0.72rem; font-weight: 600;
     }
+    .cat-Game { background: rgba(251,113,133,0.16); color: var(--rose); }
+    .cat-Browser { background: rgba(56,189,248,0.15); color: var(--accent); }
+    .cat-App { background: rgba(167,139,250,0.16); color: var(--purple); }
+    .cat-System { background: rgba(148,163,184,0.15); color: var(--muted); }
+
+    .share-bar-bg {
+      width: 90px; height: 6px; border-radius: 999px;
+      background: #0f172a; overflow: hidden; display: inline-block; vertical-align: middle;
+      margin-right: 6px;
+    }
+    .share-bar-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+
+    /* Settings Form */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 0.78rem; color: var(--muted); font-weight: 500; }
+    .field input, .field select { width: 100%; }
+    .hint { font-size: 0.78rem; color: var(--muted); margin-top: 8px; }
+
+    .tier-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .tier-row input { width: 130px; }
+
     .error-banner {
-      background: rgba(248, 113, 113, 0.15);
-      border: 1px solid var(--red);
-      color: #fecaca;
+      background: rgba(251,113,133,0.14);
+      border: 1px solid var(--rose);
+      color: #fecdd3;
       padding: 10px 14px;
       border-radius: 8px;
       margin-bottom: 16px;
       display: none;
-      font-size: 0.875rem;
+      font-size: 0.84rem;
     }
-    .legend {
-      display: flex;
-      gap: 16px;
-      font-size: 0.8rem;
-      color: var(--muted);
+    .toast {
+      position: fixed; bottom: 22px; right: 22px;
+      background: #065f46; color: #ecfdf5;
+      border: 1px solid #34d399;
+      padding: 10px 16px; border-radius: 10px;
+      font-size: 0.85rem; font-weight: 500;
+      display: none; z-index: 50;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
     }
-    .dot {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      margin-right: 6px;
+
+    footer {
+      display: flex; flex-wrap: wrap;
+      justify-content: space-between; align-items: center;
+      gap: 10px;
+      color: var(--muted); font-size: 0.78rem;
+      padding-top: 6px;
     }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <div>
-        <h1>⚡ PC Wattage &amp; TNB Cost Tracker</h1>
-        <div class="subtitle" id="statusLine">Loading live sensors...</div>
+      <div class="brand">
+        <div class="brand-icon">⚡</div>
+        <div>
+          <h1>WattPulse</h1>
+          <div class="status-line">
+            <span class="pulse-dot"></span>
+            <span id="statusLine">Connecting to sensors...</span>
+          </div>
+        </div>
       </div>
-      <div class="controls">
-        <select id="tierSelect" title="Malaysia TNB Household Tier">
-          <option value="under_800">TNB ≤ 800 kWh/mo (RM 0.4443)</option>
-          <option value="801_to_1500">TNB 801–1,500 kWh/mo (+8% SST)</option>
-          <option value="above_1500">TNB &gt; 1,500 kWh/mo (RM 0.5443 + SST)</option>
-        </select>
-        <a class="btn" id="csvBtn" href="/api/export.csv">⬇ Export CSV</a>
+      <div class="header-actions">
+        <select id="quickPreset" title="Electricity Region / Tariff Preset"></select>
+        <a class="btn" href="/api/export.csv">⬇ Export CSV</a>
       </div>
     </header>
 
     <div id="errorBanner" class="error-banner"></div>
 
-    <!-- Live Power Cards -->
-    <div class="grid">
-      <div class="card">
-        <div class="card-label">Live Wall Draw (Est.)</div>
-        <div class="card-value accent" id="liveWall">-- W</div>
-        <div class="card-sub" id="liveWallSub">Overhead + PSU efficiency</div>
-      </div>
-      <div class="card">
-        <div class="card-label">CPU Package</div>
-        <div class="card-value purple" id="liveCpu">-- W</div>
-        <div class="card-sub" id="liveCpuName">LibreHardwareMonitorLib</div>
-      </div>
-      <div class="card">
-        <div class="card-label">GPU Power</div>
-        <div class="card-value amber" id="liveGpu">-- W</div>
-        <div class="card-sub" id="liveGpuSub">nvidia-smi</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Projected 30d (24/7)</div>
-        <div class="card-value green" id="proj247">RM --</div>
-        <div class="card-sub" id="proj247Sub">-- kWh @ avg W</div>
-      </div>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="overview">Overview</button>
+      <button class="tab-btn" data-tab="detail">Detail Mode (Apps &amp; Games)</button>
+      <button class="tab-btn" data-tab="settings">Region &amp; Calibration</button>
     </div>
 
-    <!-- Cost Summary Cards -->
-    <div class="grid">
-      <div class="card">
-        <div class="card-label">Today</div>
-        <div class="card-value green" id="todayRm">RM --</div>
-        <div class="card-sub" id="todaySub">-- kWh • -- h</div>
-      </div>
-      <div class="card">
-        <div class="card-label">This Month</div>
-        <div class="card-value green" id="monthRm">RM --</div>
-        <div class="card-sub" id="monthSub">-- kWh • -- h</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Last 30 Days</div>
-        <div class="card-value green" id="last30Rm">RM --</div>
-        <div class="card-sub" id="last30Sub">-- kWh • -- h</div>
-      </div>
-      <div class="card">
-        <div class="card-label">All-Time Recorded</div>
-        <div class="card-value" id="allTimeRm">RM --</div>
-        <div class="card-sub" id="allTimeSub">-- kWh • -- h</div>
-      </div>
-    </div>
-
-    <!-- Live 24h Chart -->
-    <div class="section">
-      <div class="section-header">
-        <h2>Last 24 Hours Wattage</h2>
-        <div class="legend">
-          <span><span class="dot" style="background:#38bdf8"></span>Wall Est.</span>
-          <span><span class="dot" style="background:#fbbf24"></span>GPU</span>
-          <span><span class="dot" style="background:#a78bfa"></span>CPU</span>
+    <!-- ==================== OVERVIEW TAB ==================== -->
+    <div id="tab-overview" class="tab-panel active">
+      <div class="hero">
+        <div class="hero-top">
+          <div>
+            <div class="hero-label">Estimated Wall Draw</div>
+            <div class="hero-watts" id="liveWall">-- W</div>
+            <div class="card-sub" id="liveWallSub">PSU curve + base overhead</div>
+          </div>
+          <div class="hero-pills">
+            <div class="pill">
+              <div class="pill-title" style="color:var(--purple)">● CPU Package</div>
+              <div class="pill-val" id="liveCpu">-- W</div>
+              <div class="pill-sub" id="liveCpuSub">Load --%</div>
+            </div>
+            <div class="pill">
+              <div class="pill-title" style="color:var(--amber)">● GPU Power</div>
+              <div class="pill-val" id="liveGpu">-- W</div>
+              <div class="pill-sub" id="liveGpuSub">P-State --</div>
+            </div>
+            <div class="pill">
+              <div class="pill-title" style="color:var(--muted)">● Overhead + PSU Loss</div>
+              <div class="pill-val" id="liveLoss">-- W</div>
+              <div class="pill-sub" id="liveEffSub">Eff --%</div>
+            </div>
+          </div>
+        </div>
+        <div class="stack-bar" title="CPU / GPU / Overhead+Loss share">
+          <div class="stack-seg" id="segCpu" style="background:var(--purple);width:0%"></div>
+          <div class="stack-seg" id="segGpu" style="background:var(--amber);width:0%"></div>
+          <div class="stack-seg" id="segLoss" style="background:#475569;width:0%"></div>
         </div>
       </div>
-      <canvas id="wattChart"></canvas>
-    </div>
 
-    <!-- Custom Date Range Calculator -->
-    <div class="section">
-      <div class="section-header">
-        <h2>Custom Date Range Cost</h2>
-        <div class="controls">
-          <input type="date" id="startDate" />
-          <span style="color:var(--muted)">to</span>
-          <input type="date" id="endDate" />
-          <button id="calcRangeBtn">Calculate</button>
+      <div class="grid">
+        <div class="card">
+          <div class="card-label">Today</div>
+          <div class="card-value green" id="todayCost">--</div>
+          <div class="card-sub" id="todaySub">-- kWh • -- h</div>
+        </div>
+        <div class="card">
+          <div class="card-label">This Month</div>
+          <div class="card-value green" id="monthCost">--</div>
+          <div class="card-sub" id="monthSub">-- kWh • -- h</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Projected 30d (24/7)</div>
+          <div class="card-value accent" id="projCost">--</div>
+          <div class="card-sub" id="projSub">-- kWh @ -- W avg</div>
+        </div>
+        <div class="card">
+          <div class="card-label">All-Time Recorded</div>
+          <div class="card-value" id="allCost">--</div>
+          <div class="card-sub" id="allSub">-- kWh • -- h</div>
         </div>
       </div>
-      <div id="customResult" class="subtitle">Pick a start and end date to calculate recorded kWh and RM cost.</div>
+
+      <div class="section">
+        <div class="section-header">
+          <h2>Wattage History</h2>
+          <div class="seg-group" id="rangeGroup">
+            <button class="seg-btn" data-hours="1">1H</button>
+            <button class="seg-btn" data-hours="6">6H</button>
+            <button class="seg-btn active" data-hours="24">24H</button>
+            <button class="seg-btn" data-hours="168">7D</button>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="wattChart"></canvas>
+          <div class="chart-tooltip" id="chartTooltip"></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-header">
+          <h2>Custom Date Range Cost</h2>
+          <div class="header-actions">
+            <input type="date" id="startDate" />
+            <span style="color:var(--muted);font-size:0.82rem">to</span>
+            <input type="date" id="endDate" />
+            <button id="calcRangeBtn">Calculate</button>
+          </div>
+        </div>
+        <div id="customResult" class="card-sub">Select dates to calculate recorded energy &amp; electricity cost for any period.</div>
+      </div>
+
+      <div class="section">
+        <div class="section-header">
+          <h2>Daily Breakdown (Last 30 Days)</h2>
+          <span class="cat-badge cat-Browser" id="rateBadge">Effective Rate</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th class="num">Tracked</th>
+                <th class="num">Avg Wall</th>
+                <th class="num">Avg CPU</th>
+                <th class="num">Avg GPU</th>
+                <th class="num">Peak</th>
+                <th class="num">Energy</th>
+                <th class="num">Cost</th>
+              </tr>
+            </thead>
+            <tbody id="dailyTableBody">
+              <tr><td colspan="8" style="color:var(--muted)">Waiting for samples...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
 
-    <!-- Daily Breakdown Table -->
-    <div class="section">
-      <div class="section-header">
-        <h2>Daily Breakdown (Last 30 Days)</h2>
-        <span class="badge" id="tariffBadge">TNB Rate</span>
+    <!-- ==================== DETAIL MODE TAB ==================== -->
+    <div id="tab-detail" class="tab-panel">
+      <div class="section">
+        <div class="section-header">
+          <div>
+            <h2>Live App &amp; Game Power Attribution</h2>
+            <div class="card-sub">Real-time CPU + GPU wattage split across active apps, games, browsers &amp; system idle</div>
+          </div>
+          <div class="seg-group" id="catFilterGroup">
+            <button class="seg-btn active" data-cat="">All</button>
+            <button class="seg-btn" data-cat="Game">Games</button>
+            <button class="seg-btn" data-cat="App">Apps</button>
+            <button class="seg-btn" data-cat="Browser">Browsers</button>
+            <button class="seg-btn" data-cat="System">System</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Application / Process</th>
+                <th>Category</th>
+                <th class="num">CPU %</th>
+                <th class="num">GPU %</th>
+                <th class="num">CPU W</th>
+                <th class="num">GPU W</th>
+                <th class="num">Est. Wall W</th>
+                <th class="num">Cost / Hour</th>
+              </tr>
+            </thead>
+            <tbody id="liveAppsBody">
+              <tr><td colspan="8" style="color:var(--muted)">Loading live process attribution...</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th class="num">Tracked Hours</th>
-              <th class="num">Avg Wall (W)</th>
-              <th class="num">Avg CPU (W)</th>
-              <th class="num">Avg GPU (W)</th>
-              <th class="num">Peak (W)</th>
-              <th class="num">Energy (kWh)</th>
-              <th class="num">Cost (RM)</th>
-            </tr>
-          </thead>
-          <tbody id="dailyTableBody">
-            <tr><td colspan="8" style="color:var(--muted)">Waiting for samples...</td></tr>
-          </tbody>
-        </table>
+
+      <div class="section">
+        <div class="section-header">
+          <div>
+            <h2>Historical Top Consumers</h2>
+            <div class="card-sub">Cumulative energy and cost recorded in SQLite hourly rollups</div>
+          </div>
+          <div class="header-actions">
+            <div class="seg-group" id="appPeriodGroup">
+              <button class="seg-btn active" data-period="today">Today</button>
+              <button class="seg-btn" data-period="7d">7 Days</button>
+              <button class="seg-btn" data-period="month">This Month</button>
+              <button class="seg-btn" data-period="all">All Time</button>
+            </div>
+            <a class="btn" id="exportAppsBtn" href="/api/export-apps.csv?period=today">⬇ Export Apps CSV</a>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Application</th>
+                <th>Category</th>
+                <th class="num">Active Time</th>
+                <th class="num">Avg Wall</th>
+                <th class="num">Peak</th>
+                <th class="num">Share</th>
+                <th class="num">Energy</th>
+                <th class="num">Cost</th>
+              </tr>
+            </thead>
+            <tbody id="histAppsBody">
+              <tr><td colspan="8" style="color:var(--muted)">Collecting hourly app rollups...</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
+
+    <!-- ==================== SETTINGS TAB ==================== -->
+    <div id="tab-settings" class="tab-panel">
+      <div class="section">
+        <div class="section-header">
+          <div>
+            <h2>Region &amp; Custom Electricity Tariff</h2>
+            <div class="card-sub" id="presetNotes">Pick any global preset or customize rates for special cases (flat, Time-of-Use, progressive tiered).</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label>Region / Utility Preset</label>
+            <select id="cfgPreset"></select>
+          </div>
+          <div class="field">
+            <label>Currency Symbol</label>
+            <input type="text" id="cfgCurrency" placeholder="RM, $, S$, €, £" />
+          </div>
+          <div class="field">
+            <label>Billing Mode</label>
+            <select id="cfgMode">
+              <option value="flat">Flat Rate (per kWh)</option>
+              <option value="tou">Time-of-Use (Peak / Off-Peak)</option>
+              <option value="tiered">Progressive Tiered Blocks</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Tax / VAT / SST (%)</label>
+            <input type="number" step="0.1" id="cfgTax" />
+          </div>
+          <div class="field" id="grpFlat">
+            <label>Flat Rate (per kWh)</label>
+            <input type="number" step="0.0001" id="cfgFlatRate" />
+          </div>
+          <div class="field" id="grpPeakRate">
+            <label>Peak Rate (per kWh)</label>
+            <input type="number" step="0.0001" id="cfgPeakRate" />
+          </div>
+          <div class="field" id="grpOffpeakRate">
+            <label>Off-Peak Rate (per kWh)</label>
+            <input type="number" step="0.0001" id="cfgOffpeakRate" />
+          </div>
+          <div class="field" id="grpPeakStart">
+            <label>Peak Start Hour (0–23)</label>
+            <input type="number" min="0" max="23" id="cfgPeakStart" />
+          </div>
+          <div class="field" id="grpPeakEnd">
+            <label>Peak End Hour (0–23)</label>
+            <input type="number" min="0" max="23" id="cfgPeakEnd" />
+          </div>
+          <div class="field">
+            <label>Fuel / AFA / Delivery Surcharge (per kWh)</label>
+            <input type="number" step="0.0001" id="cfgSurcharge" />
+          </div>
+          <div class="field">
+            <label>Fixed Monthly Charge (optional)</label>
+            <input type="number" step="0.01" id="cfgFixedMonthly" />
+          </div>
+          <div class="field" id="grpBaseline">
+            <label>Household Baseline (kWh/mo for Tiered)</label>
+            <input type="number" step="1" id="cfgBaseline" />
+          </div>
+        </div>
+
+        <div id="tieredEditor" style="margin-top:16px;display:none;">
+          <div class="card-label" style="margin-bottom:8px;">Progressive Tier Blocks (kWh cap, leave blank for remaining unlimited)</div>
+          <div id="tieredRows"></div>
+          <button type="button" id="addTierBtn" style="margin-top:4px;">+ Add Tier Block</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-header">
+          <div>
+            <h2>Hardware Accuracy &amp; Optimization</h2>
+            <div class="card-sub">Tune PSU 80+ efficiency curve and system base overhead to match a wall meter.</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label>PSU Efficiency Rating</label>
+            <select id="cfgPsuRating"></select>
+          </div>
+          <div class="field">
+            <label>PSU Rated Wattage (W)</label>
+            <input type="number" step="50" min="200" max="2000" id="cfgPsuWatts" />
+          </div>
+          <div class="field">
+            <label>Manual PSU Efficiency (if Fixed)</label>
+            <input type="number" step="0.01" min="0.50" max="0.99" id="cfgPsuEff" />
+          </div>
+          <div class="field">
+            <label>Base System Overhead (W: board/RAM/fans/SSD)</label>
+            <input type="number" step="1" min="0" max="150" id="cfgOverhead" />
+          </div>
+          <div class="field">
+            <label>Calibration Multiplier (e.g. 1.00 = neutral)</label>
+            <input type="number" step="0.01" min="0.5" max="1.5" id="cfgCalMult" />
+          </div>
+          <div class="field">
+            <label>Poll Interval (seconds)</label>
+            <input type="number" min="2" max="300" id="cfgInterval" />
+          </div>
+          <div class="field">
+            <label>Detail Mode (App/Game Tracking)</label>
+            <select id="cfgDetailMode">
+              <option value="true">Enabled</option>
+              <option value="false">Disabled (Lowest CPU)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="margin-top:18px;display:flex;gap:12px;align-items:center;">
+          <button class="primary" id="saveSettingsBtn">Save Settings</button>
+          <span class="card-sub" style="margin:0;">Changes apply immediately without restarting the service.</span>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <div id="healthLine">RAM: -- MB • SQLite: -- KB</div>
+      <div>WattPulse • Local SQLite + Native C# Sensor + NVML</div>
+    </footer>
   </div>
 
-  <script>
-    const tierSelect = document.getElementById("tierSelect");
-    const startDate = document.getElementById("startDate");
-    const endDate = document.getElementById("endDate");
-    const calcRangeBtn = document.getElementById("calcRangeBtn");
+  <div class="toast" id="toast">Saved!</div>
 
+  <script>
+    let activeTab = "overview";
+    let rangeHours = 24;
+    let appPeriod = "today";
+    let appCategory = "";
+    let presetsCatalog = [];
+    let settingsInitialized = false;
+    let chartPoints = [];
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        activeTab = btn.dataset.tab;
+        document.getElementById("tab-" + activeTab).classList.add("active");
+        if (activeTab === "overview") drawChart(chartPoints);
+        if (activeTab === "detail") fetchApps();
+      });
+    });
+
+    // Range pills
+    document.querySelectorAll("#rangeGroup .seg-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#rangeGroup .seg-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        rangeHours = Number(btn.dataset.hours);
+        fetchStats();
+      });
+    });
+
+    // App period & category pills
+    document.querySelectorAll("#appPeriodGroup .seg-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#appPeriodGroup .seg-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        appPeriod = btn.dataset.period;
+        document.getElementById("exportAppsBtn").href = "/api/export-apps.csv?period=" + appPeriod;
+        fetchApps();
+      });
+    });
+
+    document.querySelectorAll("#catFilterGroup .seg-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#catFilterGroup .seg-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        appCategory = btn.dataset.cat;
+        fetchApps();
+      });
+    });
+
+    function fmtMoney(cur, val) {
+      const decimals = (cur === "Rp" || cur === "¥") ? 0 : 2;
+      return `${cur} ${Number(val || 0).toFixed(decimals)}`;
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      setTimeout(() => { t.style.display = "none"; }, 2600);
+    }
+
+    // Chart drawing + hover tooltip
+    let chartMeta = null;
     function drawChart(series) {
+      chartPoints = series || [];
       const canvas = document.getElementById("wattChart");
-      const dpr = window.devicePixelRatio || 1;
+      if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0) return;
+
+      const dpr = window.devicePixelRatio || 1;
       canvas.width = rect.width * dpr;
       canvas.height = rect.height * dpr;
       const ctx = canvas.getContext("2d");
@@ -287,22 +712,23 @@
       const h = rect.height;
       ctx.clearRect(0, 0, w, h);
 
-      if (!series || series.length < 2) {
-        ctx.fillStyle = "#94a3b8";
-        ctx.font = "14px sans-serif";
-        ctx.fillText("Collecting data points... chart will appear after 2 samples.", 16, h / 2);
+      if (chartPoints.length < 2) {
+        ctx.fillStyle = "#8b9bb4";
+        ctx.font = "13px sans-serif";
+        ctx.fillText("Collecting samples... chart appears after 2 readings.", 14, h / 2);
+        chartMeta = null;
         return;
       }
 
-      const pad = { top: 16, right: 16, bottom: 26, left: 46 };
+      const pad = { top: 14, right: 14, bottom: 26, left: 46 };
       const plotW = w - pad.left - pad.right;
       const plotH = h - pad.top - pad.bottom;
-      const maxW = Math.max(120, ...series.map(p => p.wall_w)) * 1.1;
+      const maxW = Math.max(100, ...chartPoints.map(p => p.wall_w)) * 1.12;
+      chartMeta = { pad, plotW, plotH, maxW };
 
-      // Grid lines
-      ctx.strokeStyle = "#334155";
+      ctx.strokeStyle = "#26334d";
       ctx.lineWidth = 1;
-      ctx.fillStyle = "#94a3b8";
+      ctx.fillStyle = "#8b9bb4";
       ctx.font = "11px sans-serif";
       for (let i = 0; i <= 4; i++) {
         const y = pad.top + (plotH * i) / 4;
@@ -311,15 +737,32 @@
         ctx.moveTo(pad.left, y);
         ctx.lineTo(w - pad.right, y);
         ctx.stroke();
-        ctx.fillText(val + "W", 6, y + 4);
+        ctx.fillText(val + "W", 4, y + 4);
       }
 
-      function plotLine(key, color, width) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = width;
+      function plotArea(key, stroke, fill) {
         ctx.beginPath();
-        series.forEach((pt, idx) => {
-          const x = pad.left + (idx / (series.length - 1)) * plotW;
+        chartPoints.forEach((pt, idx) => {
+          const x = pad.left + (idx / (chartPoints.length - 1)) * plotW;
+          const y = pad.top + plotH - (pt[key] / maxW) * plotH;
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        if (fill) {
+          ctx.lineTo(pad.left + plotW, pad.top + plotH);
+          ctx.lineTo(pad.left, pad.top + plotH);
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+      }
+
+      function plotLine(key, color, lw) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        chartPoints.forEach((pt, idx) => {
+          const x = pad.left + (idx / (chartPoints.length - 1)) * plotW;
           const y = pad.top + plotH - (pt[key] / maxW) * plotH;
           if (idx === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
@@ -327,69 +770,281 @@
         ctx.stroke();
       }
 
+      plotArea("wall_w", "#38bdf8", "rgba(56, 189, 248, 0.12)");
       plotLine("cpu_w", "#a78bfa", 1.5);
       plotLine("gpu_w", "#fbbf24", 1.5);
       plotLine("wall_w", "#38bdf8", 2.2);
 
-      // X-axis first & last time
-      ctx.fillStyle = "#94a3b8";
-      ctx.fillText(series[0].ts.slice(11, 16), pad.left, h - 6);
-      const lastLabel = series[series.length - 1].ts.slice(11, 16);
-      ctx.fillText(lastLabel, w - pad.right - 36, h - 6);
+      ctx.fillStyle = "#8b9bb4";
+      ctx.fillText(chartPoints[0].ts.slice(5, 16).replace("T", " "), pad.left, h - 6);
+      const endLabel = chartPoints[chartPoints.length - 1].ts.slice(5, 16).replace("T", " ");
+      ctx.fillText(endLabel, w - pad.right - 72, h - 6);
     }
 
-    async function refresh() {
+    const canvasEl = document.getElementById("wattChart");
+    const tooltipEl = document.getElementById("chartTooltip");
+    canvasEl.addEventListener("mousemove", e => {
+      if (!chartMeta || chartPoints.length < 2) return;
+      const rect = canvasEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const frac = Math.max(0, Math.min(1, (x - chartMeta.pad.left) / chartMeta.plotW));
+      const idx = Math.round(frac * (chartPoints.length - 1));
+      const pt = chartPoints[idx];
+      if (!pt) return;
+      tooltipEl.innerHTML =
+        `<div style="color:#8b9bb4;margin-bottom:2px">${pt.ts.replace("T", " ")}</div>` +
+        `<div style="color:#38bdf8">Wall: <b>${pt.wall_w.toFixed(1)} W</b></div>` +
+        `<div style="color:#fbbf24">GPU: ${pt.gpu_w.toFixed(1)} W</div>` +
+        `<div style="color:#a78bfa">CPU: ${pt.cpu_w.toFixed(1)} W</div>`;
+      tooltipEl.style.display = "block";
+      tooltipEl.style.left = Math.min(rect.width - 145, Math.max(10, x + 12)) + "px";
+      tooltipEl.style.top = "12px";
+    });
+    canvasEl.addEventListener("mouseleave", () => { tooltipEl.style.display = "none"; });
+
+    // Tiered block editor helpers
+    function renderTierRows(blocks) {
+      const container = document.getElementById("tieredRows");
+      container.innerHTML = "";
+      (blocks || []).forEach(b => addTierRow(b[0], b[1]));
+    }
+    function addTierRow(cap, rate) {
+      const row = document.createElement("div");
+      row.className = "tier-row";
+      row.innerHTML = `
+        <input type="number" step="1" placeholder="kWh (blank=∞)" value="${cap ?? ""}" class="tier-cap" />
+        <span style="color:var(--muted)">kWh @</span>
+        <input type="number" step="0.0001" placeholder="Rate / kWh" value="${rate ?? ""}" class="tier-rate" />
+        <button type="button" onclick="this.parentElement.remove()">✕</button>
+      `;
+      document.getElementById("tieredRows").appendChild(row);
+    }
+    document.getElementById("addTierBtn").addEventListener("click", () => addTierRow("", ""));
+
+    function updateModeVisibility() {
+      const mode = document.getElementById("cfgMode").value;
+      document.getElementById("grpFlat").style.display = mode === "flat" ? "flex" : "none";
+      const isTou = mode === "tou";
+      ["grpPeakRate", "grpOffpeakRate", "grpPeakStart", "grpPeakEnd"].forEach(id => {
+        document.getElementById(id).style.display = isTou ? "flex" : "none";
+      });
+      const isTiered = mode === "tiered";
+      document.getElementById("grpBaseline").style.display = isTiered ? "flex" : "none";
+      document.getElementById("tieredEditor").style.display = isTiered ? "block" : "none";
+    }
+    document.getElementById("cfgMode").addEventListener("change", updateModeVisibility);
+
+    function applyPresetToForm(presetId) {
+      const p = presetsCatalog.find(x => x.id === presetId);
+      if (!p) return;
+      document.getElementById("cfgCurrency").value = p.currency;
+      document.getElementById("cfgMode").value = p.mode;
+      document.getElementById("cfgFlatRate").value = p.flat_rate;
+      document.getElementById("cfgPeakRate").value = p.peak_rate;
+      document.getElementById("cfgOffpeakRate").value = p.offpeak_rate;
+      document.getElementById("cfgPeakStart").value = p.peak_start_hour;
+      document.getElementById("cfgPeakEnd").value = p.peak_end_hour;
+      document.getElementById("cfgSurcharge").value = p.surcharge_per_kwh;
+      document.getElementById("cfgTax").value = p.tax_pct;
+      document.getElementById("cfgFixedMonthly").value = p.fixed_monthly_charge;
+      document.getElementById("cfgBaseline").value = p.household_baseline_kwh;
+      document.getElementById("presetNotes").textContent = p.notes || "";
+      renderTierRows(p.tiered_blocks);
+      updateModeVisibility();
+    }
+
+    document.getElementById("cfgPreset").addEventListener("change", e => {
+      applyPresetToForm(e.target.value);
+    });
+
+    document.getElementById("quickPreset").addEventListener("change", async e => {
+      const preset = e.target.value;
+      const p = presetsCatalog.find(x => x.id === preset);
+      if (!p) return;
+      await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tariff: {
+            preset: p.id,
+            currency: p.currency,
+            mode: p.mode,
+            flat_rate: p.flat_rate,
+            peak_rate: p.peak_rate,
+            offpeak_rate: p.offpeak_rate,
+            peak_start_hour: p.peak_start_hour,
+            peak_end_hour: p.peak_end_hour,
+            surcharge_per_kwh: p.surcharge_per_kwh,
+            tax_pct: p.tax_pct,
+            fixed_monthly_charge: p.fixed_monthly_charge,
+            household_baseline_kwh: p.household_baseline_kwh,
+            tiered_blocks: p.tiered_blocks,
+          }
+        })
+      });
+      settingsInitialized = false;
+      showToast("Switched to " + p.name);
+      fetchStats();
+      if (activeTab === "detail") fetchApps();
+    });
+
+    document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+      const blocks = [];
+      document.querySelectorAll("#tieredRows .tier-row").forEach(row => {
+        const capRaw = row.querySelector(".tier-cap").value.trim();
+        const rateRaw = row.querySelector(".tier-rate").value.trim();
+        if (rateRaw !== "") {
+          blocks.push([capRaw === "" ? null : Number(capRaw), Number(rateRaw)]);
+        }
+      });
+
+      const payload = {
+        poll_interval_seconds: Number(document.getElementById("cfgInterval").value),
+        detail_mode_enabled: document.getElementById("cfgDetailMode").value === "true",
+        hardware: {
+          psu_rating: document.getElementById("cfgPsuRating").value,
+          psu_rated_watts: Number(document.getElementById("cfgPsuWatts").value),
+          psu_efficiency: Number(document.getElementById("cfgPsuEff").value),
+          system_overhead_watts: Number(document.getElementById("cfgOverhead").value),
+          calibration_multiplier: Number(document.getElementById("cfgCalMult").value),
+        },
+        tariff: {
+          preset: document.getElementById("cfgPreset").value,
+          currency: document.getElementById("cfgCurrency").value.trim() || "RM",
+          mode: document.getElementById("cfgMode").value,
+          flat_rate: Number(document.getElementById("cfgFlatRate").value || 0),
+          peak_rate: Number(document.getElementById("cfgPeakRate").value || 0),
+          offpeak_rate: Number(document.getElementById("cfgOffpeakRate").value || 0),
+          peak_start_hour: Number(document.getElementById("cfgPeakStart").value || 14),
+          peak_end_hour: Number(document.getElementById("cfgPeakEnd").value || 22),
+          surcharge_per_kwh: Number(document.getElementById("cfgSurcharge").value || 0),
+          tax_pct: Number(document.getElementById("cfgTax").value || 0),
+          fixed_monthly_charge: Number(document.getElementById("cfgFixedMonthly").value || 0),
+          household_baseline_kwh: Number(document.getElementById("cfgBaseline").value || 0),
+          tiered_blocks: blocks,
+        }
+      };
+
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        settingsInitialized = false;
+        showToast("Settings saved & applied!");
+        fetchStats();
+      }
+    });
+
+    async function fetchStats() {
       const params = new URLSearchParams();
-      params.set("tier", tierSelect.value);
-      if (startDate.value) params.set("start", startDate.value);
-      if (endDate.value) params.set("end", endDate.value);
+      params.set("range_hours", rangeHours);
+      const sd = document.getElementById("startDate").value;
+      const ed = document.getElementById("endDate").value;
+      if (sd) params.set("start", sd);
+      if (ed) params.set("end", ed);
 
       try {
         const res = await fetch("/api/stats?" + params.toString());
         const data = await res.json();
 
-        const errBanner = document.getElementById("errorBanner");
+        presetsCatalog = data.presets || [];
+        const cur = data.tariff.currency || "RM";
+
+        if (!settingsInitialized) {
+          const qp = document.getElementById("quickPreset");
+          const cp = document.getElementById("cfgPreset");
+          qp.innerHTML = "";
+          cp.innerHTML = "";
+          presetsCatalog.forEach(p => {
+            qp.add(new Option(p.name, p.id));
+            cp.add(new Option(p.name, p.id));
+          });
+          qp.value = data.tariff.preset;
+          cp.value = data.tariff.preset;
+
+          const pr = document.getElementById("cfgPsuRating");
+          pr.innerHTML = "";
+          Object.entries(data.psu_ratings || {}).forEach(([k, v]) => pr.add(new Option(v, k)));
+
+          const t = data.tariff;
+          document.getElementById("cfgCurrency").value = t.currency;
+          document.getElementById("cfgMode").value = t.mode;
+          document.getElementById("cfgFlatRate").value = t.flat_rate;
+          document.getElementById("cfgPeakRate").value = t.peak_rate;
+          document.getElementById("cfgOffpeakRate").value = t.offpeak_rate;
+          document.getElementById("cfgPeakStart").value = t.peak_start_hour;
+          document.getElementById("cfgPeakEnd").value = t.peak_end_hour;
+          document.getElementById("cfgSurcharge").value = t.surcharge_per_kwh;
+          document.getElementById("cfgTax").value = t.tax_pct;
+          document.getElementById("cfgFixedMonthly").value = t.fixed_monthly_charge;
+          document.getElementById("cfgBaseline").value = t.household_baseline_kwh;
+          document.getElementById("presetNotes").textContent = t.notes || "";
+          renderTierRows(t.tiered_blocks);
+          updateModeVisibility();
+
+          const hw = data.config.hardware || {};
+          pr.value = hw.psu_rating || "80plus_bronze";
+          document.getElementById("cfgPsuWatts").value = hw.psu_rated_watts ?? 650;
+          document.getElementById("cfgPsuEff").value = hw.psu_efficiency ?? 0.88;
+          document.getElementById("cfgOverhead").value = hw.system_overhead_watts ?? 18;
+          document.getElementById("cfgCalMult").value = hw.calibration_multiplier ?? 1.0;
+          document.getElementById("cfgInterval").value = data.config.poll_interval_seconds ?? 10;
+          document.getElementById("cfgDetailMode").value = String(data.config.detail_mode_enabled !== false);
+          settingsInitialized = true;
+        }
+
+        const errEl = document.getElementById("errorBanner");
         if (data.collector_error) {
-          errBanner.textContent = "Sensor warning: " + data.collector_error;
-          errBanner.style.display = "block";
+          errEl.textContent = "Sensor warning: " + data.collector_error;
+          errEl.style.display = "block";
         } else {
-          errBanner.style.display = "none";
+          errEl.style.display = "none";
         }
 
         const latest = data.latest || {};
-        document.getElementById("statusLine").textContent =
-          latest.ts
-            ? `Last sample: ${latest.ts.replace("T", " ")} • Polling every ${data.config.poll_interval_seconds}s`
-            : "Waiting for first sensor reading...";
+        document.getElementById("statusLine").textContent = latest.ts
+          ? `Live • Updated ${latest.ts.slice(11)} • Every ${data.config.poll_interval_seconds}s`
+          : "Waiting for sensor sample...";
 
-        document.getElementById("liveWall").textContent = latest.wall_w != null ? `${latest.wall_w.toFixed(1)} W` : "-- W";
-        document.getElementById("liveWallSub").textContent =
-          `+${data.config.system_overhead_watts}W base ÷ ${(data.config.psu_efficiency * 100).toFixed(0)}% PSU eff.`;
-        document.getElementById("liveCpu").textContent = latest.cpu_w != null ? `${latest.cpu_w.toFixed(1)} W` : "-- W";
-        document.getElementById("liveCpuName").textContent = latest.cpu_name || "Intel CPU Package";
-        document.getElementById("liveGpu").textContent = latest.gpu_w != null ? `${latest.gpu_w.toFixed(1)} W` : "-- W";
-        document.getElementById("liveGpuSub").textContent =
-          latest.gpu_pstate ? `${latest.gpu_pstate} • ${latest.gpu_util ?? "--"}% util` : "nvidia-smi";
+        const wallW = Number(latest.wall_w || 0);
+        const cpuW = Number(latest.cpu_w || 0);
+        const gpuW = Number(latest.gpu_w || 0);
+        const lossW = Math.max(0, wallW - cpuW - gpuW);
+        const effPct = latest.psu_eff ? (latest.psu_eff * 100).toFixed(1) : "--";
 
-        document.getElementById("proj247").textContent = `RM ${data.projected_30d_24_7.cost_rm.toFixed(2)}`;
-        document.getElementById("proj247Sub").textContent =
-          `${data.projected_30d_24_7.kwh.toFixed(1)} kWh/mo @ ${data.projected_30d_24_7.avg_wall_w.toFixed(1)} W avg`;
+        document.getElementById("liveWall").textContent = latest.wall_w != null ? `${wallW.toFixed(1)} W` : "-- W";
+        document.getElementById("liveWallSub").textContent = `${data.tariff.name} • ${fmtMoney(cur, data.tariff.effective_rate)}/kWh`;
+        document.getElementById("liveCpu").textContent = latest.cpu_w != null ? `${cpuW.toFixed(1)} W` : "-- W";
+        document.getElementById("liveCpuSub").textContent = latest.cpu_load_pct != null ? `Load ${latest.cpu_load_pct}%` : (latest.cpu_name || "CPU");
+        document.getElementById("liveGpu").textContent = latest.gpu_w != null ? `${gpuW.toFixed(1)} W` : "-- W";
+        document.getElementById("liveGpuSub").textContent = latest.gpu_pstate ? `${latest.gpu_pstate} • ${latest.gpu_util ?? "--"}% util` : "GPU";
+        document.getElementById("liveLoss").textContent = latest.wall_w != null ? `${lossW.toFixed(1)} W` : "-- W";
+        document.getElementById("liveEffSub").textContent = `PSU Eff ${effPct}%`;
 
-        const setSummary = (rmId, subId, s) => {
-          document.getElementById(rmId).textContent = `RM ${s.cost_rm.toFixed(2)}`;
+        if (wallW > 0) {
+          document.getElementById("segCpu").style.width = ((cpuW / wallW) * 100).toFixed(1) + "%";
+          document.getElementById("segGpu").style.width = ((gpuW / wallW) * 100).toFixed(1) + "%";
+          document.getElementById("segLoss").style.width = ((lossW / wallW) * 100).toFixed(1) + "%";
+        }
+
+        const setCard = (costId, subId, s) => {
+          document.getElementById(costId).textContent = fmtMoney(cur, s.cost);
           document.getElementById(subId).textContent = `${s.kwh.toFixed(3)} kWh • ${s.tracked_hours.toFixed(2)} h (avg ${s.avg_wall_w.toFixed(1)} W)`;
         };
-        setSummary("todayRm", "todaySub", data.today);
-        setSummary("monthRm", "monthSub", data.this_month);
-        setSummary("last30Rm", "last30Sub", data.last_30_days);
-        setSummary("allTimeRm", "allTimeSub", data.all_time);
+        setCard("todayCost", "todaySub", data.today);
+        setCard("monthCost", "monthSub", data.this_month);
+        setCard("allCost", "allSub", data.all_time);
 
-        document.getElementById("tariffBadge").textContent = `RM ${data.tariff.effective_rm_per_kwh.toFixed(4)} / kWh`;
+        document.getElementById("projCost").textContent = fmtMoney(cur, data.projected_30d_24_7.cost);
+        document.getElementById("projSub").textContent = `${data.projected_30d_24_7.kwh.toFixed(1)} kWh/mo @ ${data.projected_30d_24_7.avg_wall_w.toFixed(1)} W`;
+        document.getElementById("rateBadge").textContent = `${cur} ${data.tariff.effective_rate.toFixed(4)} / kWh`;
 
         if (data.custom) {
           document.getElementById("customResult").innerHTML =
-            `<strong>RM ${data.custom.cost_rm.toFixed(2)}</strong> — ` +
-            `${data.custom.kwh.toFixed(4)} kWh across ${data.custom.tracked_hours.toFixed(2)} tracked hours ` +
+            `<strong style="color:var(--green)">${fmtMoney(cur, data.custom.cost)}</strong> — ` +
+            `${data.custom.kwh.toFixed(4)} kWh across ${data.custom.tracked_hours.toFixed(2)} h ` +
             `(avg ${data.custom.avg_wall_w.toFixed(1)} W, peak ${data.custom.max_wall_w.toFixed(1)} W)`;
         }
 
@@ -403,24 +1058,88 @@
               <td class="num">${d.avg_cpu_w.toFixed(1)} W</td>
               <td class="num">${d.avg_gpu_w.toFixed(1)} W</td>
               <td class="num">${d.max_wall_w.toFixed(1)} W</td>
-              <td class="num">${d.kwh.toFixed(4)}</td>
-              <td class="num" style="color:var(--green);font-weight:600">RM ${d.cost_rm.toFixed(2)}</td>
+              <td class="num">${d.kwh.toFixed(4)} kWh</td>
+              <td class="num" style="color:var(--green);font-weight:600">${fmtMoney(cur, d.cost)}</td>
             </tr>
           `).join("");
         }
 
-        drawChart(data.series_24h);
+        const h = data.health || {};
+        if (h.total_ram_mb != null) {
+          document.getElementById("healthLine").textContent =
+            `RAM: ${h.total_ram_mb} MB (Python ${h.tracker_ram_mb} MB + C# Sensor ${h.helper_ram_mb} MB) • ` +
+            `GPU: ${h.gpu_mode} • DB: ${h.db_size_kb} KB (${h.sample_count} samples)`;
+        }
+
+        if (activeTab === "overview") drawChart(data.series);
+        else chartPoints = data.series || [];
       } catch (err) {
         console.error(err);
       }
     }
 
-    tierSelect.addEventListener("change", refresh);
-    calcRangeBtn.addEventListener("click", refresh);
-    window.addEventListener("resize", refresh);
+    async function fetchApps() {
+      const params = new URLSearchParams();
+      params.set("period", appPeriod);
+      if (appCategory) params.set("category", appCategory);
 
-    refresh();
-    setInterval(refresh, 5000);
+      try {
+        const res = await fetch("/api/apps?" + params.toString());
+        const data = await res.json();
+        const cur = data.currency || "RM";
+
+        const liveBody = document.getElementById("liveAppsBody");
+        if (data.live && data.live.length > 0) {
+          liveBody.innerHTML = data.live.map(a => `
+            <tr>
+              <td><strong>${a.app_name}</strong> <span style="color:var(--muted);font-size:0.75rem">${a.proc_count > 1 ? `(${a.proc_count})` : ""}</span></td>
+              <td><span class="cat-badge cat-${a.category}">${a.category}</span></td>
+              <td class="num">${a.cpu_pct.toFixed(1)}%</td>
+              <td class="num">${a.gpu_pct.toFixed(1)}%</td>
+              <td class="num" style="color:var(--purple)">${a.cpu_w.toFixed(1)} W</td>
+              <td class="num" style="color:var(--amber)">${a.gpu_w.toFixed(1)} W</td>
+              <td class="num" style="color:var(--accent);font-weight:700">${a.wall_w.toFixed(1)} W</td>
+              <td class="num" style="color:var(--green)">${cur} ${Number(a.cost_per_hour || 0).toFixed(4)}/h</td>
+            </tr>
+          `).join("");
+        } else {
+          liveBody.innerHTML = `<tr><td colspan="8" style="color:var(--muted)">No matching active processes right now.</td></tr>`;
+        }
+
+        const histBody = document.getElementById("histAppsBody");
+        if (data.historical && data.historical.length > 0) {
+          histBody.innerHTML = data.historical.map(a => `
+            <tr>
+              <td><strong>${a.app_name}</strong></td>
+              <td><span class="cat-badge cat-${a.category}">${a.category}</span></td>
+              <td class="num">${a.tracked_hours.toFixed(2)} h</td>
+              <td class="num">${a.avg_wall_w.toFixed(1)} W</td>
+              <td class="num">${a.peak_w.toFixed(1)} W</td>
+              <td class="num">
+                <span class="share-bar-bg"><span class="share-bar-fill" style="width:${Math.min(100, a.share_pct)}%"></span></span>
+                ${a.share_pct.toFixed(1)}%
+              </td>
+              <td class="num">${a.wall_kwh.toFixed(4)} kWh</td>
+              <td class="num" style="color:var(--green);font-weight:600">${fmtMoney(cur, a.cost)}</td>
+            </tr>
+          `).join("");
+        } else {
+          histBody.innerHTML = `<tr><td colspan="8" style="color:var(--muted)">No historical app data recorded for this period yet.</td></tr>`;
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    document.getElementById("calcRangeBtn").addEventListener("click", fetchStats);
+    window.addEventListener("resize", () => { if (activeTab === "overview") drawChart(chartPoints); });
+
+    fetchStats();
+    setInterval(() => {
+      if (document.hidden) return;
+      fetchStats();
+      if (activeTab === "detail") fetchApps();
+    }, 5000);
   </script>
 </body>
 </html>

@@ -2,84 +2,165 @@ import argparse
 import json
 import signal
 import sys
+import time
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from collector import PowerCollector
 from db import (
+    export_apps_csv,
     export_csv,
+    get_app_breakdown,
     get_daily_breakdown,
     get_latest_sample,
     get_recent_series,
     get_summary,
     init_db,
 )
-from tnb_tariff import calculate_cost_rm, get_effective_rate_rm_per_kwh
+from tariff import PSU_RATING_LABELS, calculate_cost, get_presets_catalog, resolve_tariff
 
 ROOT_DIR = Path(__file__).parent
 CONFIG_PATH = ROOT_DIR / "config.json"
 WEB_INDEX_PATH = ROOT_DIR / "web" / "index.html"
 
 
+def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Migrate legacy config keys cleanly into structured hardware + tariff schema."""
+    cfg = dict(raw)
+    if "hardware" not in cfg:
+        cfg["hardware"] = {
+            "system_overhead_watts": float(cfg.get("system_overhead_watts", 18.0)),
+            "psu_rated_watts": 650,
+            "psu_rating": "80plus_bronze",
+            "psu_efficiency": float(cfg.get("psu_efficiency", 0.88)),
+            "calibration_multiplier": 1.0,
+        }
+    if "tariff" not in cfg:
+        old_tnb = cfg.get("tnb_tariff", {})
+        tier = old_tnb.get("household_tier", "under_800")
+        preset = {
+            "under_800": "my_tnb_under_800",
+            "801_to_1500": "my_tnb_801_1500",
+            "above_1500": "my_tnb_above_1500",
+        }.get(tier, "my_tnb_under_800")
+        cfg["tariff"] = {"preset": preset}
+    cfg.setdefault("detail_mode_enabled", True)
+    cfg.setdefault("raw_sample_retention_days", 90)
+    return cfg
+
+
 def load_config() -> Dict[str, Any]:
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+        return normalize_config(json.load(f))
 
 
-def build_stats_payload(config: Dict[str, Any], collector: Optional[PowerCollector], tier: str = "", start_str: str = "", end_str: str = "") -> Dict[str, Any]:
-    tariff_cfg = config.get("tnb_tariff", {})
+def save_config(cfg: Dict[str, Any]) -> None:
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def _resolve_period_bounds(period: str, start_str: str, end_str: str) -> Tuple[Optional[datetime], Optional[datetime]]:
+    now = datetime.now()
+    if start_str or end_str:
+        s_dt = datetime.fromisoformat(start_str) if start_str else None
+        e_dt = (
+            datetime.fromisoformat(end_str + "T23:59:59")
+            if end_str and len(end_str) == 10
+            else (datetime.fromisoformat(end_str) if end_str else None)
+        )
+        return s_dt, e_dt
+    if period == "today":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0), now
+    if period == "7d":
+        return now - timedelta(days=7), now
+    if period == "month":
+        return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0), now
+    return None, None
+
+
+def build_stats_payload(
+    config: Dict[str, Any],
+    collector: Optional[PowerCollector],
+    preset: str = "",
+    start_str: str = "",
+    end_str: str = "",
+    range_hours: int = 24,
+) -> Dict[str, Any]:
+    tariff_cfg = resolve_tariff(config.get("tariff", {}), preset_override=preset)
+    peak_s = int(tariff_cfg.get("peak_start_hour", 14))
+    peak_e = int(tariff_cfg.get("peak_end_hour", 22))
     now = datetime.now()
 
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     last_30d_start = now - timedelta(days=30)
 
-    def enrich(summary: Dict[str, Any]) -> Dict[str, Any]:
-        cost = calculate_cost_rm(summary["kwh"], tariff_cfg, tier)
-        return {**summary, "cost_rm": cost["cost_rm"], "rate_rm_per_kwh": cost["rate_rm_per_kwh"]}
+    def enrich(summary: Dict[str, Any], fixed_days: float = 0.0) -> Dict[str, Any]:
+        c = calculate_cost(
+            summary["kwh"],
+            tariff_cfg,
+            peak_kwh=summary.get("peak_kwh"),
+            offpeak_kwh=summary.get("offpeak_kwh"),
+            include_fixed_days=fixed_days,
+            preset_override=preset,
+        )
+        return {
+            **summary,
+            "cost": c["cost"],
+            "energy_cost": c["energy_cost"],
+            "fixed_cost": c["fixed_cost"],
+            "currency": c["currency"],
+            "effective_rate": c["effective_rate"],
+        }
 
-    today_stats = enrich(get_summary(today_start, now))
-    month_stats = enrich(get_summary(month_start, now))
-    last_30d_stats = enrich(get_summary(last_30d_start, now))
-    all_time_stats = enrich(get_summary())
+    days_in_month_elapsed = max((now - month_start).total_seconds() / 86400.0, 0.04)
+    today_stats = enrich(get_summary(today_start, now, peak_s, peak_e))
+    month_stats = enrich(get_summary(month_start, now, peak_s, peak_e), fixed_days=days_in_month_elapsed)
+    last_30d_stats = enrich(get_summary(last_30d_start, now, peak_s, peak_e), fixed_days=30.0)
+    all_time_stats = enrich(get_summary(None, None, peak_s, peak_e))
 
-    # Projected 30-day bill based on average wall wattage (from last 30d or today)
     avg_w = last_30d_stats["avg_wall_w"] or today_stats["avg_wall_w"]
     proj_24_7_kwh = (avg_w * 720.0) / 1000.0
-    proj_24_7_cost = calculate_cost_rm(proj_24_7_kwh, tariff_cfg, tier)
-
-    # Realistic monthly projection based on actual daily rate so far this month
-    days_elapsed_month = max((now - month_start).total_seconds() / 86400.0, 1.0 / 24.0)
-    proj_pace_kwh = (month_stats["kwh"] / days_elapsed_month) * 30.0 if month_stats["sample_count"] > 0 else 0.0
-    proj_pace_cost = calculate_cost_rm(proj_pace_kwh, tariff_cfg, tier)
+    proj_24_7_cost = calculate_cost(proj_24_7_kwh, tariff_cfg, include_fixed_days=30.0, preset_override=preset)
 
     custom_stats = None
     if start_str or end_str:
-        s_dt = datetime.fromisoformat(start_str) if start_str else None
-        e_dt = datetime.fromisoformat(end_str + "T23:59:59") if end_str and len(end_str) == 10 else (datetime.fromisoformat(end_str) if end_str else None)
-        custom_stats = enrich(get_summary(s_dt, e_dt))
+        s_dt, e_dt = _resolve_period_bounds("", start_str, end_str)
+        custom_stats = enrich(get_summary(s_dt, e_dt, peak_s, peak_e))
 
-    daily = get_daily_breakdown(days=30)
+    daily = get_daily_breakdown(days=30, peak_start_hour=peak_s, peak_end_hour=peak_e)
     for d in daily:
-        d["cost_rm"] = calculate_cost_rm(d["kwh"], tariff_cfg, tier)["cost_rm"]
+        c = calculate_cost(
+            d["kwh"],
+            tariff_cfg,
+            peak_kwh=d.get("peak_kwh"),
+            offpeak_kwh=d.get("offpeak_kwh"),
+            preset_override=preset,
+        )
+        d["cost"] = c["cost"]
+        d["currency"] = c["currency"]
 
     latest = (collector.latest_reading if collector and collector.latest_reading else get_latest_sample()) or {}
-    rate_info = get_effective_rate_rm_per_kwh(tariff_cfg, tier)
+    latest_apps = list(collector.latest_apps) if collector else []
+    rate_info = calculate_cost(1.0, tariff_cfg, preset_override=preset)
+    for a in latest_apps:
+        hourly_kwh = a["wall_w"] / 1000.0
+        a["cost_per_hour"] = round(hourly_kwh * rate_info["effective_rate"], 4)
 
     return {
         "now": now.isoformat(timespec="seconds"),
         "latest": latest,
+        "latest_apps": latest_apps,
         "collector_error": collector.last_error if collector else None,
-        "tariff": rate_info,
-        "config": {
-            "poll_interval_seconds": config.get("poll_interval_seconds", 10),
-            "system_overhead_watts": config.get("system_overhead_watts", 18.0),
-            "psu_efficiency": config.get("psu_efficiency", 0.88),
-        },
+        "health": collector.get_health() if collector else {},
+        "tariff": {**tariff_cfg, "effective_rate": rate_info["effective_rate"]},
+        "presets": get_presets_catalog(),
+        "psu_ratings": PSU_RATING_LABELS,
+        "config": config,
         "today": today_stats,
         "this_month": month_stats,
         "last_30_days": last_30d_stats,
@@ -87,22 +168,54 @@ def build_stats_payload(config: Dict[str, Any], collector: Optional[PowerCollect
         "projected_30d_24_7": {
             "avg_wall_w": avg_w,
             "kwh": round(proj_24_7_kwh, 2),
-            "cost_rm": proj_24_7_cost["cost_rm"],
-        },
-        "projected_30d_pace": {
-            "kwh": round(proj_pace_kwh, 2),
-            "cost_rm": proj_pace_cost["cost_rm"],
+            "cost": proj_24_7_cost["cost"],
+            "currency": proj_24_7_cost["currency"],
         },
         "custom": custom_stats,
         "daily": daily,
-        "series_24h": get_recent_series(hours=24, max_points=240),
+        "series": get_recent_series(hours=max(1, min(168, int(range_hours))), max_points=240),
     }
 
 
-def make_handler(config: Dict[str, Any], collector: PowerCollector):
+def build_apps_payload(
+    config: Dict[str, Any],
+    collector: Optional[PowerCollector],
+    period: str = "today",
+    category: str = "",
+    preset: str = "",
+    start_str: str = "",
+    end_str: str = "",
+) -> Dict[str, Any]:
+    tariff_cfg = resolve_tariff(config.get("tariff", {}), preset_override=preset)
+    rate_info = calculate_cost(1.0, tariff_cfg, preset_override=preset)
+    s_dt, e_dt = _resolve_period_bounds(period, start_str, end_str)
+
+    historical = get_app_breakdown(start_dt=s_dt, end_dt=e_dt, category=category, limit=40)
+    for item in historical:
+        c = calculate_cost(item["wall_kwh"], tariff_cfg, preset_override=preset)
+        item["cost"] = c["cost"]
+        item["currency"] = c["currency"]
+
+    live = list(collector.latest_apps) if collector else []
+    if category and category.lower() != "all":
+        live = [a for a in live if a["category"].lower() == category.lower()]
+    for a in live:
+        a = dict(a)
+        a["cost_per_hour"] = round((a["wall_w"] / 1000.0) * rate_info["effective_rate"], 4)
+
+    return {
+        "currency": tariff_cfg["currency"],
+        "effective_rate": rate_info["effective_rate"],
+        "period": period,
+        "live": live,
+        "historical": historical,
+    }
+
+
+def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
     class DashboardHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
-            return  # Keep stdout clean
+            return
 
         def _send_json(self, data: Dict[str, Any], status: int = HTTPStatus.OK) -> None:
             body = json.dumps(data).encode("utf-8")
@@ -126,21 +239,41 @@ def make_handler(config: Dict[str, Any], collector: PowerCollector):
                 return
 
             if parsed.path == "/api/stats":
-                tier = qs.get("tier", [""])[0]
+                preset = qs.get("preset", [""])[0]
                 start_str = qs.get("start", [""])[0]
                 end_str = qs.get("end", [""])[0]
                 try:
-                    payload = build_stats_payload(config, collector, tier=tier, start_str=start_str, end_str=end_str)
+                    range_hours = int(qs.get("range_hours", ["24"])[0])
+                except ValueError:
+                    range_hours = 24
+                try:
+                    payload = build_stats_payload(
+                        config_ref["data"], collector, preset=preset,
+                        start_str=start_str, end_str=end_str, range_hours=range_hours,
+                    )
+                    self._send_json(payload)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+            if parsed.path == "/api/apps":
+                period = qs.get("period", ["today"])[0]
+                category = qs.get("category", [""])[0]
+                preset = qs.get("preset", [""])[0]
+                start_str = qs.get("start", [""])[0]
+                end_str = qs.get("end", [""])[0]
+                try:
+                    payload = build_apps_payload(
+                        config_ref["data"], collector, period=period,
+                        category=category, preset=preset, start_str=start_str, end_str=end_str,
+                    )
                     self._send_json(payload)
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
 
             if parsed.path == "/api/export.csv":
-                start_str = qs.get("start", [""])[0]
-                end_str = qs.get("end", [""])[0]
-                s_dt = datetime.fromisoformat(start_str) if start_str else None
-                e_dt = datetime.fromisoformat(end_str + "T23:59:59") if end_str and len(end_str) == 10 else (datetime.fromisoformat(end_str) if end_str else None)
+                s_dt, e_dt = _resolve_period_bounds("", qs.get("start", [""])[0], qs.get("end", [""])[0])
                 csv_text = export_csv(s_dt, e_dt).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
@@ -150,22 +283,84 @@ def make_handler(config: Dict[str, Any], collector: PowerCollector):
                 self.wfile.write(csv_text)
                 return
 
+            if parsed.path == "/api/export-apps.csv":
+                period = qs.get("period", ["month"])[0]
+                s_dt, e_dt = _resolve_period_bounds(period, qs.get("start", [""])[0], qs.get("end", [""])[0])
+                csv_text = export_apps_csv(s_dt, e_dt).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="pc-app-wattage.csv"')
+                self.send_header("Content-Length", str(len(csv_text)))
+                self.end_headers()
+                self.wfile.write(csv_text)
+                return
+
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/config":
+                self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+                return
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                cfg = dict(config_ref["data"])
+
+                if "poll_interval_seconds" in body:
+                    cfg["poll_interval_seconds"] = max(2, min(300, int(body["poll_interval_seconds"])))
+                if "detail_mode_enabled" in body:
+                    cfg["detail_mode_enabled"] = bool(body["detail_mode_enabled"])
+
+                if "hardware" in body and isinstance(body["hardware"], dict):
+                    hw = dict(cfg.get("hardware", {}))
+                    for k in ("system_overhead_watts", "psu_rated_watts", "psu_efficiency", "calibration_multiplier"):
+                        if k in body["hardware"] and body["hardware"][k] is not None:
+                            hw[k] = float(body["hardware"][k])
+                    if "psu_rating" in body["hardware"]:
+                        hw["psu_rating"] = str(body["hardware"]["psu_rating"])
+                    cfg["hardware"] = hw
+
+                if "tariff" in body and isinstance(body["tariff"], dict):
+                    t = dict(cfg.get("tariff", {}))
+                    for k in (
+                        "preset", "currency", "mode", "flat_rate", "peak_rate", "offpeak_rate",
+                        "peak_start_hour", "peak_end_hour", "surcharge_per_kwh", "tax_pct",
+                        "fixed_monthly_charge", "household_baseline_kwh", "tiered_blocks",
+                    ):
+                        if k in body["tariff"]:
+                            t[k] = body["tariff"][k]
+                    cfg["tariff"] = t
+
+                save_config(cfg)
+                config_ref["data"] = cfg
+                collector.reload_config(cfg)
+                self._send_json({"ok": True, "config": cfg})
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
 
     return DashboardHandler
 
 
-def print_cli_report(config: Dict[str, Any], tier: str = "", start_str: str = "", end_str: str = "") -> None:
-    payload = build_stats_payload(config, collector=None, tier=tier, start_str=start_str, end_str=end_str)
-    print(f"=== PC Wattage & TNB Cost Report ({payload['now']}) ===")
-    print(f"Tariff: {payload['tariff']['label']} (RM {payload['tariff']['effective_rm_per_kwh']}/kWh)")
+def print_cli_report(
+    config: Dict[str, Any],
+    preset: str = "",
+    start_str: str = "",
+    end_str: str = "",
+    details: bool = False,
+) -> None:
+    payload = build_stats_payload(config, collector=None, preset=preset, start_str=start_str, end_str=end_str)
+    cur = payload["tariff"]["currency"]
+    print(f"=== PC Wattage & Electricity Cost Report ({payload['now']}) ===")
+    print(f"Tariff: {payload['tariff']['name']} ({cur} {payload['tariff']['effective_rate']}/kWh)")
     print()
 
     def fmt_row(label: str, d: Dict[str, Any]) -> str:
         return (
             f"{label:<14} | {d['tracked_hours']:>6.2f} h | "
             f"Avg {d['avg_wall_w']:>6.1f} W (CPU {d['avg_cpu_w']:>5.1f} W, GPU {d['avg_gpu_w']:>5.1f} W) | "
-            f"{d['kwh']:>7.4f} kWh | RM {d['cost_rm']:>6.2f}"
+            f"{d['kwh']:>7.4f} kWh | {cur} {d['cost']:>6.2f}"
         )
 
     print(fmt_row("Today", payload["today"]))
@@ -175,31 +370,43 @@ def print_cli_report(config: Dict[str, Any], tier: str = "", start_str: str = ""
     if payload["custom"]:
         print(fmt_row("Custom Range", payload["custom"]))
 
-    print()
     p24 = payload["projected_30d_24_7"]
-    print(f"Projected 30d (if 24/7 at {p24['avg_wall_w']:.1f} W): {p24['kwh']:.2f} kWh | RM {p24['cost_rm']:.2f}")
+    print()
+    print(f"Projected 30d (if 24/7 at {p24['avg_wall_w']:.1f} W): {p24['kwh']:.2f} kWh | {cur} {p24['cost']:.2f}")
+
+    if details:
+        apps = build_apps_payload(config, collector=None, period="today", preset=preset, start_str=start_str, end_str=end_str)
+        print()
+        print("--- Top Consumers (Today / Selected Range) ---")
+        for a in apps["historical"][:15]:
+            print(
+                f"  {a['app_name']:<26} [{a['category']:<7}] | {a['avg_wall_w']:>5.1f} W avg | "
+                f"{a['wall_kwh']:>7.4f} kWh ({a['share_pct']:>4.1f}%) | {cur} {a['cost']:.2f}"
+            )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="PC Wattage Tracker & Malaysia TNB Electricity Cost Calculator")
+    parser = argparse.ArgumentParser(description="PC Wattage Tracker & Global Electricity Cost Calculator")
     sub = parser.add_subparsers(dest="command")
 
     run_p = sub.add_parser("run", help="Run background collector + local web dashboard")
     run_p.add_argument("--no-web", action="store_true", help="Run collector only without web dashboard")
 
     rep_p = sub.add_parser("report", help="Print CLI summary report from SQLite database")
-    rep_p.add_argument("--tier", default="", choices=["", "under_800", "801_to_1500", "above_1500"])
+    rep_p.add_argument("--preset", default="", help="Region tariff preset ID (e.g. my_tnb_under_800, sg_sp, us_avg)")
     rep_p.add_argument("--start", default="", help="Start date (YYYY-MM-DD)")
     rep_p.add_argument("--end", default="", help="End date (YYYY-MM-DD)")
+    rep_p.add_argument("--details", action="store_true", help="Show per-app / game wattage breakdown")
 
     args = parser.parse_args()
     init_db()
     config = load_config()
 
     if args.command == "report":
-        print_cli_report(config, tier=args.tier, start_str=args.start, end_str=args.end)
+        print_cli_report(config, preset=args.preset, start_str=args.start, end_str=args.end, details=args.details)
         return
 
+    config_ref = {"data": config}
     collector = PowerCollector(config)
     collector.start()
 
@@ -208,7 +415,7 @@ def main() -> None:
 
     server: Optional[ThreadingHTTPServer] = None
     if not getattr(args, "no_web", False):
-        server = ThreadingHTTPServer((host, port), make_handler(config, collector))
+        server = ThreadingHTTPServer((host, port), make_handler(config_ref, collector))
         print(f"PC Wattage Tracker running at http://{host}:{port}", flush=True)
     else:
         print("PC Wattage Tracker collector running (no web server).", flush=True)
@@ -227,7 +434,7 @@ def main() -> None:
             server.serve_forever()
         else:
             while True:
-                signal.pause() if hasattr(signal, "pause") else __import__("time").sleep(1)
+                time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:

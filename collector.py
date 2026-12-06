@@ -1,87 +1,41 @@
 import json
-import re
+import os
 import subprocess
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-from db import insert_sample
+from db import get_db_stats, insert_sample_and_apps, maintain_db
+from process_monitor import NvmlReader, ProcessMonitor, get_process_ram_mb, trim_working_set
+from tariff import estimate_wall_watts
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
 
-def read_nvidia_gpu_power() -> Tuple[float, Optional[float], Optional[str]]:
-    """Return (gpu_watts, gpu_util_pct, pstate) via nvidia-smi."""
-    gpu_w = 0.0
-    gpu_util = None
-    pstate = None
-
-    try:
-        res_state = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=pstate,utilization.gpu,power.draw",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        if res_state.returncode == 0 and res_state.stdout.strip():
-            parts = [p.strip() for p in res_state.stdout.strip().splitlines()[0].split(",")]
-            if len(parts) >= 1 and parts[0] and parts[0] != "[N/A]":
-                pstate = parts[0]
-            if len(parts) >= 2 and parts[1] not in ("", "[N/A]"):
-                try:
-                    gpu_util = float(parts[1])
-                except ValueError:
-                    pass
-            if len(parts) >= 3 and parts[2] not in ("", "[N/A]"):
-                try:
-                    gpu_w = float(parts[2])
-                    return gpu_w, gpu_util, pstate
-                except ValueError:
-                    pass
-    except Exception:
-        pass
-
-    # Fallback: parse Power Samples Avg from `nvidia-smi -q -d POWER`
-    try:
-        res_pow = subprocess.run(
-            ["nvidia-smi", "-q", "-d", "POWER"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        if res_pow.returncode == 0:
-            match = re.search(r"Avg\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*W", res_pow.stdout)
-            if match:
-                gpu_w = float(match.group(1))
-    except Exception:
-        pass
-
-    return gpu_w, gpu_util, pstate
-
-
 class PowerCollector:
-    """Continuously samples CPU + GPU power and records estimated wall wattage to SQLite."""
+    """Continuously samples CPU + GPU + per-app power and records to SQLite with minimal RAM."""
 
     def __init__(self, config: Dict[str, Any]):
         self.config = config
         self.interval_s = max(2, int(config.get("poll_interval_seconds", 10)))
-        self.overhead_w = float(config.get("system_overhead_watts", 18.0))
-        self.psu_eff = max(0.5, min(1.0, float(config.get("psu_efficiency", 0.88))))
         self.dll_path = config.get("lhm_dll_path", "")
+        self.detail_mode_enabled = bool(config.get("detail_mode_enabled", True))
+        self.retention_days = int(config.get("raw_sample_retention_days", 90))
 
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        self._ps_proc: Optional[subprocess.Popen] = None
+        self._helper_proc: Optional[subprocess.Popen] = None
+        self._helper_mode: str = "init"
+        self._gpu_mode: str = "init"
+        self._nvml = NvmlReader()
+        self._proc_mon = ProcessMonitor()
+
         self.latest_reading: Dict[str, Any] = {}
+        self.latest_apps: List[Dict[str, Any]] = []
         self.last_error: Optional[str] = None
+        self._sample_counter = 0
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -92,28 +46,71 @@ class PowerCollector:
 
     def stop(self) -> None:
         self._stop_event.set()
-        if self._ps_proc and self._ps_proc.poll() is None:
-            try:
-                self._ps_proc.terminate()
-            except Exception:
-                pass
+        self._terminate_helper()
+        self._nvml.close()
         if self._thread:
             self._thread.join(timeout=5)
 
+    def _terminate_helper(self) -> None:
+        if self._helper_proc and self._helper_proc.poll() is None:
+            try:
+                self._helper_proc.terminate()
+                self._helper_proc.wait(timeout=2)
+            except Exception:
+                try:
+                    self._helper_proc.kill()
+                except Exception:
+                    pass
+        self._helper_proc = None
+
+    def reload_config(self, new_config: Dict[str, Any]) -> None:
+        old_interval = self.interval_s
+        self.config = new_config
+        self.interval_s = max(2, int(new_config.get("poll_interval_seconds", 10)))
+        self.detail_mode_enabled = bool(new_config.get("detail_mode_enabled", True))
+        self.retention_days = int(new_config.get("raw_sample_retention_days", 90))
+        if self.interval_s != old_interval:
+            self._terminate_helper()
+
+    def get_health(self) -> Dict[str, Any]:
+        tracker_ram = get_process_ram_mb(os.getpid()) or 0.0
+        helper_pid = self._helper_proc.pid if (self._helper_proc and self._helper_proc.poll() is None) else None
+        helper_ram = get_process_ram_mb(helper_pid) or 0.0
+        db_info = get_db_stats()
+        return {
+            "tracker_ram_mb": tracker_ram,
+            "helper_ram_mb": helper_ram,
+            "total_ram_mb": round(tracker_ram + helper_ram, 1),
+            "db_size_kb": db_info["db_size_kb"],
+            "sample_count": db_info["sample_count"],
+            "cpu_mode": self._helper_mode,
+            "gpu_mode": self._gpu_mode,
+        }
+
     def _spawn_cpu_stream(self) -> Optional[subprocess.Popen]:
-        script_path = Path(__file__).parent / "scripts" / "cpu_sensor_stream.ps1"
-        cmd = [
-            "powershell.exe",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(script_path),
-            "-DllPath",
-            self.dll_path,
-            "-IntervalSeconds",
-            str(self.interval_s),
-        ]
+        root = Path(__file__).parent
+        exe_path = root / "bin" / "CpuSensorHelper.exe"
+        lhm_dir = str(Path(self.dll_path).parent) if self.dll_path else ""
+
+        if exe_path.exists() and lhm_dir:
+            cmd = [str(exe_path), lhm_dir, str(self.interval_s)]
+            self._helper_mode = "native-cs"
+        else:
+            script_path = root / "scripts" / "cpu_sensor_stream.ps1"
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(script_path),
+                "-DllPath",
+                self.dll_path,
+                "-IntervalSeconds",
+                str(self.interval_s),
+            ]
+            self._helper_mode = "powershell-fallback"
+
         try:
             return subprocess.Popen(
                 cmd,
@@ -124,24 +121,27 @@ class PowerCollector:
                 creationflags=CREATE_NO_WINDOW,
             )
         except Exception as exc:
-            self.last_error = f"Failed to start CPU sensor stream: {exc}"
+            self.last_error = f"Failed to start CPU sensor helper: {exc}"
             return None
 
     def _run_loop(self) -> None:
         last_ts = time.monotonic()
 
         while not self._stop_event.is_set():
-            if self._ps_proc is None or self._ps_proc.poll() is not None:
-                self._ps_proc = self._spawn_cpu_stream()
-                if self._ps_proc is None:
+            if self._helper_proc is None or self._helper_proc.poll() is not None:
+                self._helper_proc = self._spawn_cpu_stream()
+                if self._helper_proc is None:
                     time.sleep(self.interval_s)
                     continue
 
-            line = self._ps_proc.stdout.readline() if self._ps_proc.stdout else ""
+            line = self._helper_proc.stdout.readline() if self._helper_proc.stdout else ""
             if not line:
                 err = ""
-                if self._ps_proc.stderr:
-                    err = self._ps_proc.stderr.read().strip()
+                if self._helper_proc and self._helper_proc.stderr:
+                    try:
+                        err = self._helper_proc.stderr.read().strip()
+                    except Exception:
+                        pass
                 if err:
                     self.last_error = err
                 time.sleep(2)
@@ -157,36 +157,61 @@ class PowerCollector:
                 continue
 
             cpu_w = float(cpu_data.get("cpu_package_w") or 0.0)
-            gpu_w, gpu_util, gpu_pstate = read_nvidia_gpu_power()
+            cpu_load = cpu_data.get("cpu_load_pct")
+            gpu_w, gpu_util, gpu_pstate, gpu_pid_scores, gpu_mode = self._nvml.read_gpu()
+            self._gpu_mode = gpu_mode
 
             now_mono = time.monotonic()
-            # Cap interval to avoid inflating kWh after PC sleep/hibernate
             elapsed = min(max(1.0, now_mono - last_ts), self.interval_s * 3.0)
             last_ts = now_mono
 
-            dc_total_w = cpu_w + gpu_w + self.overhead_w
-            wall_w = dc_total_w / self.psu_eff
-            now_dt = datetime.now()
+            hw_cfg = self.config.get("hardware", {})
+            wall_w, overhead_w, psu_eff = estimate_wall_watts(cpu_w, gpu_w, hw_cfg)
 
-            insert_sample(
+            apps: List[Dict[str, Any]] = []
+            if self.detail_mode_enabled:
+                apps = self._proc_mon.sample_and_attribute(
+                    cpu_w=cpu_w,
+                    gpu_w=gpu_w,
+                    overhead_w=overhead_w,
+                    psu_eff=psu_eff,
+                    wall_w=wall_w,
+                    gpu_pid_scores=gpu_pid_scores,
+                )
+
+            now_dt = datetime.now()
+            insert_sample_and_apps(
                 ts=now_dt,
                 interval_s=elapsed,
                 cpu_w=cpu_w,
                 gpu_w=gpu_w,
-                overhead_w=self.overhead_w,
+                overhead_w=overhead_w,
                 wall_w=wall_w,
                 gpu_util=gpu_util,
                 gpu_pstate=gpu_pstate,
+                apps=apps,
             )
 
             self.latest_reading = {
                 "ts": now_dt.isoformat(timespec="seconds"),
                 "cpu_name": cpu_data.get("cpu_name", ""),
                 "cpu_w": round(cpu_w, 2),
+                "cpu_load_pct": cpu_load,
                 "gpu_w": round(gpu_w, 2),
-                "overhead_w": round(self.overhead_w, 2),
-                "wall_w": round(wall_w, 2),
+                "overhead_w": overhead_w,
+                "psu_eff": psu_eff,
+                "wall_w": wall_w,
                 "gpu_util": gpu_util,
                 "gpu_pstate": gpu_pstate,
             }
+            self.latest_apps = apps
             self.last_error = None
+
+            self._sample_counter += 1
+            if self._sample_counter == 2 or self._sample_counter % 60 == 0:
+                trim_working_set()
+            if self._sample_counter % 360 == 0:  # ~once per hour at 10s interval
+                try:
+                    maintain_db(self.retention_days)
+                except Exception:
+                    pass
