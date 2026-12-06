@@ -1,40 +1,167 @@
-# WattPulse — PC Power & Electricity Cost Monitor
+<div align="center">
 
-A lightweight, low-RAM desktop monitor that continuously records your PC's live wattage, breaks down power by app/game (**Detail Mode**), protects your history with automatic daily SQLite backups, and calculates electricity costs for **any region or custom tariff**.
+# ⚡ WattPulse
 
-## Download & Install (Windows x64)
-1. Download **`WattPulse-Windows-x64.zip`** from the [Releases](../../releases) page and extract it anywhere (e.g., `C:\Apps\WattPulse`).
-2. Right-click or double-click **`Install-WattPulse.bat`** (accept the Administrator prompt so hardware power sensors and auto-start can be registered).
-3. Launch **`WattPulse`** from your Desktop shortcut (or open **http://127.0.0.1:8765**).
+**Lightweight PC Power Monitor, Per-App Wattage Profiler & Global Electricity Cost Calculator**
 
-> **Requirements:** Windows 10/11 (64-bit), Python 3.10+, and LibreHardwareMonitor (`Install-WattPulse.bat` installs it via `winget` if missing).
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)](https://www.python.org/downloads/)
+[![RAM Footprint](https://img.shields.io/badge/RAM%20Usage-~16--20%20MB-10b981?style=flat-square)](#key-highlights)
+[![Latest Release](https://img.shields.io/badge/Download-WattPulse--Windows--x64.zip-22c55e?style=flat-square)](https://github.com/RishCosine/WattPulse/releases/latest)
 
-## Features
-- **Top Menu Bar UI/UX (`WattPulse` | `Workspace` | `View` | `Data` | `Help`):**
-  - **View Menu:** Adjust UI Size (`85%`, `100%`, `115%`, `130%`), Content Width, Theme (`Obsidian Dark`, `Midnight Slate`, `Clean Light`), or toggle the collapsible sidebar (`Ctrl+B`).
-  - **Data Menu:** One-click **Import** (`.wattpulse.json` / `.db` with **Safe Merge** or **Replace**) and **Export** (`.wattpulse.json`, `.db`, `.csv`) right from the top bar.
-- **Zero-Data-Loss Persistence:**
-  - All data is saved automatically outside the app folder in **`%LOCALAPPDATA%\WattPulse\`** (`wattage.db`, `config.json`, `backups/`) so app updates never wipe your history.
-  - Uses SQLite WAL mode, startup integrity verification (`PRAGMA quick_check`), automatic daily backups, and automatic `pre-import` / `pre-restore` safety snapshots.
-- **Low-RAM Native Sensors (~19 MB total):**
-  - Native 64-bit C# CPU sensor helper (`CpuSensorHelper.exe`) + direct `nvml.dll` GPU telemetry (`ctypes`) with automatic working-set trimming.
-- **Global & Custom Tariffs:**
-  - 16 built-in presets (Malaysia TNB RP4 tiers & ToU, Sabah SESB, Sarawak SEB, Singapore SP Group, Indonesia PLN, Thailand MEA, Philippines Meralco, US, UK, EU, AU, JP) + **Custom / Special Case** mode (any currency, Flat, Time-of-Use, Progressive Tiered blocks, surcharge, tax %, fixed monthly charge).
-- **Detail Mode & Budget Tracking:**
-  - Per-app/game/browser/system wattage attribution and monthly budget progress + chart wattage ceiling.
+[Download Latest Release](https://github.com/RishCosine/WattPulse/releases/latest) • [Installation Guide](#installation-guide) • [Screenshots](#screenshots) • [Tariffs & Calibration](#how-wattage--cost-are-calculated) • [Data Safety](#data-backup-import--export)
 
-## Keyboard Shortcuts
-- `Alt+1..5` — Switch workspace views
-- `Ctrl+B` — Toggle sidebar
-- `Ctrl+I` / `Ctrl+E` — Import / Export backup
-- `Ctrl+S` — Create backup snapshot now
-- `Ctrl+P` — Pause / resume live tracking
-- `Ctrl+,` — Region & Calibration settings
-- `?` — Shortcuts help
+</div>
 
-## CLI Report
+---
+
+**WattPulse** continuously measures your PC's live **CPU + GPU + estimated wall wattage**, tracks which **apps and games** consume the most power (**Detail Mode**), protects your history in persistent SQLite storage with automatic daily backups, and calculates real electricity bills for **Malaysia (TNB / SESB / SEB)**, **Singapore**, **US**, **UK**, **EU**, **Australia**, **Japan**, or any **Custom / Special Case** tariff.
+
+---
+
+## Screenshots
+
+### Overview, Monthly Summary & Wattage Telemetry
+Live wall draw breakdown, monthly budget bar, month-selectable cost/wattage summary, unified `15M / 1H / 6H / 24H / 7D / 30D` line chart, and daily/monthly tables:
+
+![WattPulse Overview Dashboard](docs/screenshots/overview.png)
+
+### Detail Mode — Per-App & Game Power Attribution
+See which games, browsers, and background apps drive your CPU/GPU draw, with per-app **Total Wattage (`Wh` / `kWh`)**, **Electricity Cost**, **Most Recent**, and **Highest GPU/CPU** sorting:
+
+![WattPulse Detail Mode](docs/screenshots/detail-mode.png)
+
+### Region & Custom Tariff + Hardware Calibration
+Switch between 16 built-in utility presets or define custom Flat, Time-of-Use, or Progressive Tiered rates alongside your PSU's 80 PLUS efficiency curve:
+
+![WattPulse Region & Tariff Settings](docs/screenshots/region-tariff.png)
+
+---
+
+## Key Highlights
+
+- **Ultra-Low RAM & CPU (~16–20 MB total):** Uses a compiled 64-bit C# sensor helper (`CpuSensorHelper.exe`) and direct `nvml.dll` bindings (`ctypes`)—no Electron wrapper and no background `powershell.exe` or `nvidia-smi.exe` polling processes.
+- **Zero-Data-Loss Storage:** Saves your SQLite WAL database, config, and daily snapshots outside the app folder in **`%LOCALAPPDATA%\WattPulse\`**, with startup integrity verification (`PRAGMA quick_check`) and automatic `pre-import` / `pre-restore` safety backups.
+- **Global & Custom Tariff Engine:** Built-in presets for Malaysia (TNB RP4 tiers & ToU, Sabah SESB, Sarawak SEB), Singapore (SP Group), Indonesia (PLN), Thailand (MEA/PEA), Philippines (Meralco), US, UK, EU, Australia, and Japan—plus full **Custom / Special Case** support (any currency, Flat / ToU / Tiered blocks, surcharges, tax %, and fixed monthly fees).
+- **Detail Mode:** Attributes dynamic CPU & GPU watts to running apps, games, browsers, and `System & Idle` in hourly SQLite rollups (`app_hourly`).
+- **Desktop Menu Bar & Customization:** Native top menu (`WattPulse` | `Workspace` | `View` | `Data` | `Help`) with UI scaling (`85%`–`130%`), content width presets, 3 themes (`Obsidian Dark`, `Midnight Slate`, `Clean Light`), collapsible sidebar, and 1-click Import/Export.
+
+---
+
+## Installation Guide
+
+### Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| **OS** | Windows 10 or Windows 11 (64-bit) |
+| **Python** | Python **3.10+** (standard library only — zero `pip` packages needed) |
+| **Administrator Rights** | Required once during install & for CPU RAPL power sensors (`PawnIO` driver) |
+| **GPU Support** | NVIDIA GPUs work out-of-the-box via `nvml.dll` *(CPU + system tracking still works without an NVIDIA GPU)* |
+
+> **Need Python?** Run this in PowerShell, or download from [python.org](https://www.python.org/downloads/) *(check **"Add Python to PATH"** if using the installer)*:
+> ```powershell
+> winget install --id Python.Python.3.13 --exact --accept-package-agreements --accept-source-agreements
+> ```
+
+---
+
+### Option 1: One-Click Windows Installer (Recommended)
+
+1. **Download** **`WattPulse-Windows-x64.zip`** from the [**Latest Release**](https://github.com/RishCosine/WattPulse/releases/latest).
+2. **Extract** the ZIP to a permanent folder on your PC (for example, `C:\Apps\WattPulse`).
+   > *Tip: Avoid running directly from `Temp` or inside the ZIP preview—extract the full folder first.*
+3. **Double-click `Install-WattPulse.bat`** and click **Yes** on the Administrator (UAC) prompt.
+   - Checks & installs **LibreHardwareMonitor** (and its `PawnIO` sensor driver) via `winget` if not already installed.
+   - Compiles the lightweight native helpers (`bin\CpuSensorHelper.exe` and `bin\WattPulse.exe`).
+   - Registers the **`PCWattageTracker`** Windows Scheduled Task so tracking starts automatically on logon (silently in the background, elevated for sensor access).
+   - Creates a **WattPulse** shortcut on your Desktop and opens the app window.
+4. **Done!** Launch anytime from your **Desktop shortcut** (`WattPulse`) or open **http://127.0.0.1:8765** in any browser.
+
+---
+
+### Option 2: Install from Source (Git Clone)
+
+Open **PowerShell as Administrator** and run:
+
+```powershell
+git clone https://github.com/RishCosine/WattPulse.git
+cd WattPulse
+
+# Install LibreHardwareMonitor (if not already installed)
+winget install --id LibreHardwareMonitor.LibreHardwareMonitor --exact --accept-package-agreements --accept-source-agreements
+
+# Build native C# sensor helper + desktop launcher, and start background service
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_helper.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1
+```
+
+To run manually in the foreground instead of auto-start:
+```powershell
+python tracker.py run
+```
+
+---
+
+### Updating & Uninstalling
+
+- **Updating:** Extract the new release ZIP over your app folder and run `Install-WattPulse.bat` again. Your database and settings in **`%LOCALAPPDATA%\WattPulse\`** are never overwritten.
+- **Uninstalling:** Double-click **`Uninstall-WattPulse.bat`** (or run `scripts\uninstall_autostart.ps1` as Administrator) to remove the background Scheduled Task and Desktop shortcut. Your saved history in `%LOCALAPPDATA%\WattPulse\` is preserved unless you delete it manually.
+
+---
+
+## How Wattage & Cost Are Calculated
+
+### Wall Wattage Formula
+```text
+DC_Total_W  = CPU_Package_W + GPU_Power_W + Base_System_Overhead_W
+Wall_W      = (DC_Total_W / PSU_Efficiency(DC_Total_W)) * Calibration_Multiplier
+```
+- **PSU Efficiency Curve:** Uses a piecewise-linear **80 PLUS** efficiency curve (`Standard`, `Bronze`, `Silver`, `Gold`, `Platinum`, or `Fixed`) based on `DC_Total_W / PSU_Rated_Watts`, accurately accounting for lower PSU efficiency at light desktop idle loads.
+- **Smart Plug Calibration:** Compare WattPulse's live `Wall Draw` reading against a physical smart plug or Kill-A-Watt at idle and under load, then fine-tune **Base System Overhead (W)** or **Calibration Multiplier** in **Region & Tariff**.
+
+---
+
+## Data Backup, Import & Export
+
+All records live in **`%LOCALAPPDATA%\WattPulse\`** (`wattage.db`, `config.json`, `backups/`). Open **Data** in the top menu bar (`Ctrl+I` / `Ctrl+E`) or the **Data & Backups** workspace view:
+
+| Format | Contents | Best For |
+|---|---|---|
+| **`.wattpulse.json`** | Full history (`samples` + `app_hourly`) + settings | Moving PCs or merging histories with **Safe Merge** (deduplicated) |
+| **`.db`** | Atomic SQLite database snapshot | Direct SQLite tools, DB Browser, or 1:1 restore |
+| **`.csv`** | Raw time-series (`wattpulse-history.csv`) or per-app totals (`wattpulse-apps.csv`) | Excel, Google Sheets, or custom analysis |
+
+> **Safe Merge vs. Replace:** Importing with **Safe Merge** skips duplicate timestamps and keeps all existing records. WattPulse also creates a verified `pre-import` backup automatically before any import or restore.
+
+---
+
+## CLI Reports & Keyboard Shortcuts
+
+### CLI Commands
 ```powershell
 python tracker.py report
 python tracker.py report --details
-python tracker.py report --preset sg_sp --start 2026-12-01 --end 2026-12-31
+python tracker.py report --preset my_tnb_tou --start 2026-12-01 --end 2026-12-31
 ```
+
+### Keyboard Shortcuts
+| Shortcut | Action |
+|---|---|
+| `Alt + 1..5` | Switch views (`Overview`, `Detail Mode`, `Region & Tariff`, `Budget`, `Data`) |
+| `Ctrl + B` | Collapse / expand left sidebar |
+| `Ctrl + I` / `Ctrl + E` | Import backup / Export `.wattpulse.json` |
+| `Ctrl + S` | Create manual SQLite backup snapshot now |
+| `Ctrl + P` | Pause / resume live tracking |
+| `Ctrl + ,` | Open Region & Calibration settings |
+| `R` / `?` / `Esc` | Refresh telemetry / Shortcuts help / Close dialogs |
+
+---
+
+## Troubleshooting
+
+- **CPU Package shows `0 W`:** LibreHardwareMonitor's `PawnIO` driver requires Administrator rights. Make sure you ran `Install-WattPulse.bat` as Administrator (or launched `python tracker.py run` from an elevated terminal).
+- **`python` or `pythonw` is not recognized:** Re-run the Python installer and enable **"Add Python to PATH"**, or install via `winget install Python.Python.3.13`, then open a new terminal.
+- **PowerShell complains about execution policy:** Use `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1` (handled automatically by `Install-WattPulse.bat`).
+- **Port `8765` is already in use:** Change `"dashboard_port"` in `%LOCALAPPDATA%\WattPulse\config.json` and restart the `PCWattageTracker` task.
+- **Non-NVIDIA GPU (AMD / Intel):** WattPulse gracefully falls back to `0 W` for NVML GPU power if no NVIDIA GPU is present while continuing to log CPU and system power.
