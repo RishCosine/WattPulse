@@ -1,0 +1,15 @@
+{
+  "poll_interval_seconds": 10,
+  "dashboard_host": "127.0.0.1",
+  "dashboard_port": 8765,
+  "lhm_dll_path": "C:\\Users\\User\\AppData\\Local\\Microsoft\\WinGet\\Packages\\LibreHardwareMonitor.LibreHardwareMonitor_Microsoft.Winget.Source_8wekyb3d8bbwe\\LibreHardwareMonitorLib.dll",
+  "system_overhead_watts": 18.0,
+  "psu_efficiency": 0.88,
+  "tnb_tariff": {
+    "household_tier": "under_800",
+    "base_rate_rm_per_kwh": 0.4443,
+    "above_1500_rate_rm_per_kwh": 0.5443,
+    "sst_rate": 0.08,
+    "afa_rm_per_kwh": 0.0
+  }
+}

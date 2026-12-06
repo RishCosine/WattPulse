@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PC Wattage &amp; TNB Cost Tracker</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --purple: #a78bfa;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.875rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    select, input[type="date"], button, a.btn {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.875rem;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    button:hover, a.btn:hover { border-color: var(--accent); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .card-value {
+      font-size: 1.75rem;
+      font-weight: 700;
+    }
+    .card-sub {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    .accent { color: var(--accent); }
+    .green { color: var(--green); }
+    .amber { color: var(--amber); }
+    .purple { color: var(--purple); }
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    h2 { font-size: 1.05rem; font-weight: 600; }
+    canvas {
+      width: 100%;
+      height: 220px;
+      display: block;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+    }
+    .error-banner {
+      background: rgba(248, 113, 113, 0.15);
+      border: 1px solid var(--red);
+      color: #fecaca;
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      display: none;
+      font-size: 0.875rem;
+    }
+    .legend {
+      display: flex;
+      gap: 16px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>⚡ PC Wattage &amp; TNB Cost Tracker</h1>
+        <div class="subtitle" id="statusLine">Loading live sensors...</div>
+      </div>
+      <div class="controls">
+        <select id="tierSelect" title="Malaysia TNB Household Tier">
+          <option value="under_800">TNB ≤ 800 kWh/mo (RM 0.4443)</option>
+          <option value="801_to_1500">TNB 801–1,500 kWh/mo (+8% SST)</option>
+          <option value="above_1500">TNB &gt; 1,500 kWh/mo (RM 0.5443 + SST)</option>
+        </select>
+        <a class="btn" id="csvBtn" href="/api/export.csv">⬇ Export CSV</a>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="error-banner"></div>
+
+    <!-- Live Power Cards -->
+    <div class="grid">
+      <div class="card">
+        <div class="card-label">Live Wall Draw (Est.)</div>
+        <div class="card-value accent" id="liveWall">-- W</div>
+        <div class="card-sub" id="liveWallSub">Overhead + PSU efficiency</div>
+      </div>
+      <div class="card">
+        <div class="card-label">CPU Package</div>
+        <div class="card-value purple" id="liveCpu">-- W</div>
+        <div class="card-sub" id="liveCpuName">LibreHardwareMonitorLib</div>
+      </div>
+      <div class="card">
+        <div class="card-label">GPU Power</div>
+        <div class="card-value amber" id="liveGpu">-- W</div>
+        <div class="card-sub" id="liveGpuSub">nvidia-smi</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Projected 30d (24/7)</div>
+        <div class="card-value green" id="proj247">RM --</div>
+        <div class="card-sub" id="proj247Sub">-- kWh @ avg W</div>
+      </div>
+    </div>
+
+    <!-- Cost Summary Cards -->
+    <div class="grid">
+      <div class="card">
+        <div class="card-label">Today</div>
+        <div class="card-value green" id="todayRm">RM --</div>
+        <div class="card-sub" id="todaySub">-- kWh • -- h</div>
+      </div>
+      <div class="card">
+        <div class="card-label">This Month</div>
+        <div class="card-value green" id="monthRm">RM --</div>
+        <div class="card-sub" id="monthSub">-- kWh • -- h</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Last 30 Days</div>
+        <div class="card-value green" id="last30Rm">RM --</div>
+        <div class="card-sub" id="last30Sub">-- kWh • -- h</div>
+      </div>
+      <div class="card">
+        <div class="card-label">All-Time Recorded</div>
+        <div class="card-value" id="allTimeRm">RM --</div>
+        <div class="card-sub" id="allTimeSub">-- kWh • -- h</div>
+      </div>
+    </div>
+
+    <!-- Live 24h Chart -->
+    <div class="section">
+      <div class="section-header">
+        <h2>Last 24 Hours Wattage</h2>
+        <div class="legend">
+          <span><span class="dot" style="background:#38bdf8"></span>Wall Est.</span>
+          <span><span class="dot" style="background:#fbbf24"></span>GPU</span>
+          <span><span class="dot" style="background:#a78bfa"></span>CPU</span>
+        </div>
+      </div>
+      <canvas id="wattChart"></canvas>
+    </div>
+
+    <!-- Custom Date Range Calculator -->
+    <div class="section">
+      <div class="section-header">
+        <h2>Custom Date Range Cost</h2>
+        <div class="controls">
+          <input type="date" id="startDate" />
+          <span style="color:var(--muted)">to</span>
+          <input type="date" id="endDate" />
+          <button id="calcRangeBtn">Calculate</button>
+        </div>
+      </div>
+      <div id="customResult" class="subtitle">Pick a start and end date to calculate recorded kWh and RM cost.</div>
+    </div>
+
+    <!-- Daily Breakdown Table -->
+    <div class="section">
+      <div class="section-header">
+        <h2>Daily Breakdown (Last 30 Days)</h2>
+        <span class="badge" id="tariffBadge">TNB Rate</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th class="num">Tracked Hours</th>
+              <th class="num">Avg Wall (W)</th>
+              <th class="num">Avg CPU (W)</th>
+              <th class="num">Avg GPU (W)</th>
+              <th class="num">Peak (W)</th>
+              <th class="num">Energy (kWh)</th>
+              <th class="num">Cost (RM)</th>
+            </tr>
+          </thead>
+          <tbody id="dailyTableBody">
+            <tr><td colspan="8" style="color:var(--muted)">Waiting for samples...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tierSelect = document.getElementById("tierSelect");
+    const startDate = document.getElementById("startDate");
+    const endDate = document.getElementById("endDate");
+    const calcRangeBtn = document.getElementById("calcRangeBtn");
+
+    function drawChart(series) {
+      const canvas = document.getElementById("wattChart");
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width;
+      const h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+
+      if (!series || series.length < 2) {
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "14px sans-serif";
+        ctx.fillText("Collecting data points... chart will appear after 2 samples.", 16, h / 2);
+        return;
+      }
+
+      const pad = { top: 16, right: 16, bottom: 26, left: 46 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+      const maxW = Math.max(120, ...series.map(p => p.wall_w)) * 1.1;
+
+      // Grid lines
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = 1;
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "11px sans-serif";
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.top + (plotH * i) / 4;
+        const val = Math.round(maxW * (1 - i / 4));
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(w - pad.right, y);
+        ctx.stroke();
+        ctx.fillText(val + "W", 6, y + 4);
+      }
+
+      function plotLine(key, color, width) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        series.forEach((pt, idx) => {
+          const x = pad.left + (idx / (series.length - 1)) * plotW;
+          const y = pad.top + plotH - (pt[key] / maxW) * plotH;
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+
+      plotLine("cpu_w", "#a78bfa", 1.5);
+      plotLine("gpu_w", "#fbbf24", 1.5);
+      plotLine("wall_w", "#38bdf8", 2.2);
+
+      // X-axis first & last time
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText(series[0].ts.slice(11, 16), pad.left, h - 6);
+      const lastLabel = series[series.length - 1].ts.slice(11, 16);
+      ctx.fillText(lastLabel, w - pad.right - 36, h - 6);
+    }
+
+    async function refresh() {
+      const params = new URLSearchParams();
+      params.set("tier", tierSelect.value);
+      if (startDate.value) params.set("start", startDate.value);
+      if (endDate.value) params.set("end", endDate.value);
+
+      try {
+        const res = await fetch("/api/stats?" + params.toString());
+        const data = await res.json();
+
+        const errBanner = document.getElementById("errorBanner");
+        if (data.collector_error) {
+          errBanner.textContent = "Sensor warning: " + data.collector_error;
+          errBanner.style.display = "block";
+        } else {
+          errBanner.style.display = "none";
+        }
+
+        const latest = data.latest || {};
+        document.getElementById("statusLine").textContent =
+          latest.ts
+            ? `Last sample: ${latest.ts.replace("T", " ")} • Polling every ${data.config.poll_interval_seconds}s`
+            : "Waiting for first sensor reading...";
+
+        document.getElementById("liveWall").textContent = latest.wall_w != null ? `${latest.wall_w.toFixed(1)} W` : "-- W";
+        document.getElementById("liveWallSub").textContent =
+          `+${data.config.system_overhead_watts}W base ÷ ${(data.config.psu_efficiency * 100).toFixed(0)}% PSU eff.`;
+        document.getElementById("liveCpu").textContent = latest.cpu_w != null ? `${latest.cpu_w.toFixed(1)} W` : "-- W";
+        document.getElementById("liveCpuName").textContent = latest.cpu_name || "Intel CPU Package";
+        document.getElementById("liveGpu").textContent = latest.gpu_w != null ? `${latest.gpu_w.toFixed(1)} W` : "-- W";
+        document.getElementById("liveGpuSub").textContent =
+          latest.gpu_pstate ? `${latest.gpu_pstate} • ${latest.gpu_util ?? "--"}% util` : "nvidia-smi";
+
+        document.getElementById("proj247").textContent = `RM ${data.projected_30d_24_7.cost_rm.toFixed(2)}`;
+        document.getElementById("proj247Sub").textContent =
+          `${data.projected_30d_24_7.kwh.toFixed(1)} kWh/mo @ ${data.projected_30d_24_7.avg_wall_w.toFixed(1)} W avg`;
+
+        const setSummary = (rmId, subId, s) => {
+          document.getElementById(rmId).textContent = `RM ${s.cost_rm.toFixed(2)}`;
+          document.getElementById(subId).textContent = `${s.kwh.toFixed(3)} kWh • ${s.tracked_hours.toFixed(2)} h (avg ${s.avg_wall_w.toFixed(1)} W)`;
+        };
+        setSummary("todayRm", "todaySub", data.today);
+        setSummary("monthRm", "monthSub", data.this_month);
+        setSummary("last30Rm", "last30Sub", data.last_30_days);
+        setSummary("allTimeRm", "allTimeSub", data.all_time);
+
+        document.getElementById("tariffBadge").textContent = `RM ${data.tariff.effective_rm_per_kwh.toFixed(4)} / kWh`;
+
+        if (data.custom) {
+          document.getElementById("customResult").innerHTML =
+            `<strong>RM ${data.custom.cost_rm.toFixed(2)}</strong> — ` +
+            `${data.custom.kwh.toFixed(4)} kWh across ${data.custom.tracked_hours.toFixed(2)} tracked hours ` +
+            `(avg ${data.custom.avg_wall_w.toFixed(1)} W, peak ${data.custom.max_wall_w.toFixed(1)} W)`;
+        }
+
+        const tbody = document.getElementById("dailyTableBody");
+        if (data.daily && data.daily.length > 0) {
+          tbody.innerHTML = data.daily.slice().reverse().map(d => `
+            <tr>
+              <td>${d.day}</td>
+              <td class="num">${d.tracked_hours.toFixed(2)} h</td>
+              <td class="num">${d.avg_wall_w.toFixed(1)} W</td>
+              <td class="num">${d.avg_cpu_w.toFixed(1)} W</td>
+              <td class="num">${d.avg_gpu_w.toFixed(1)} W</td>
+              <td class="num">${d.max_wall_w.toFixed(1)} W</td>
+              <td class="num">${d.kwh.toFixed(4)}</td>
+              <td class="num" style="color:var(--green);font-weight:600">RM ${d.cost_rm.toFixed(2)}</td>
+            </tr>
+          `).join("");
+        }
+
+        drawChart(data.series_24h);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    tierSelect.addEventListener("change", refresh);
+    calcRangeBtn.addEventListener("click", refresh);
+    window.addEventListener("resize", refresh);
+
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>
