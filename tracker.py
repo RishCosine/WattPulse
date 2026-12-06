@@ -404,6 +404,14 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                 self._send_bytes(WEB_INDEX_PATH.read_bytes(), "text/html; charset=utf-8")
                 return
 
+            if parsed.path == "/assets/paypal-qr.jpg":
+                qr_path = ROOT_DIR / "assets" / "paypal-qr.jpg"
+                if qr_path.exists():
+                    self._send_bytes(qr_path.read_bytes(), "image/jpeg")
+                    return
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+
             if parsed.path == "/api/stats":
                 preset = qs.get("preset", [""])[0]
                 start_str = qs.get("start", [""])[0]

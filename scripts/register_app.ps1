@@ -43,7 +43,7 @@ $uninstallCmd = if (Test-Path $setupExe) { "`"$setupExe`" --uninstall" } else { 
 
 Set-ItemProperty -Path $uninstallKey -Name "DisplayName" -Value "WattPulse"
 Set-ItemProperty -Path $uninstallKey -Name "Publisher" -Value "RishCosine"
-Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "1.2.4"
+Set-ItemProperty -Path $uninstallKey -Name "DisplayVersion" -Value "1.2.5"
 Set-ItemProperty -Path $uninstallKey -Name "InstallLocation" -Value $installDir
 Set-ItemProperty -Path $uninstallKey -Name "InstallDate" -Value (Get-Date -Format 'yyyyMMdd')
 Set-ItemProperty -Path $uninstallKey -Name "DisplayIcon" -Value $iconLoc

@@ -49,6 +49,9 @@ if (Test-Path "$repoDir\scripts\app_user.manifest") {
 if (Test-Path $icoPath) {
     Copy-Item $icoPath "$stageDir\assets\" -Force
 }
+if (Test-Path "$repoDir\assets\paypal-qr.jpg") {
+    Copy-Item "$repoDir\assets\paypal-qr.jpg" "$stageDir\assets\" -Force
+}
 foreach ($binFile in @("WattPulse.exe", "CpuSensorHelper.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll")) {
     $srcBin = Join-Path "$repoDir\bin" $binFile
     if (Test-Path $srcBin) {

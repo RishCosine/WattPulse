@@ -724,6 +724,7 @@
           <button type="button" role="menuitem" class="menu-action" onclick="copyText('farishsyahmi2004@gmail.com', 'Email copied!')"><span>Copy Email Address</span></button>
           <div class="menu-sep" role="separator"></div>
           <button type="button" role="menuitem" class="menu-action" onclick="copyText('162067762483', 'Maybank account copied!')"><span>Donate (Maybank: 162067762483)</span></button>
+          <button type="button" role="menuitem" class="menu-action" onclick="openModal('aboutMeModal')"><span>Donate via PayPal (QR)…</span></button>
         </div>
       </div>
     </div>
@@ -1352,14 +1353,22 @@
       </div>
 
       <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.28);border-radius:10px;padding:13px 15px;">
-        <div class="card-label" style="color:var(--green);margin-bottom:6px;">Donate / Support Development</div>
-        <div style="line-height:1.7;">
-          <div><strong>Bank Name:</strong> Maybank</div>
-          <div><strong>Account Name:</strong> Farish Syahmi</div>
-          <div><strong>Account Number:</strong> <code style="font-size:0.92rem;color:var(--text);">162067762483</code></div>
-        </div>
-        <div style="margin-top:10px;">
-          <button type="button" class="primary" onclick="copyText('162067762483', 'Maybank account copied!')">📋 Copy Account No.</button>
+        <div class="card-label" style="color:var(--green);margin-bottom:8px;">Donate / Support Development</div>
+        <div style="display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+          <div style="flex:1 1 200px;">
+            <div style="line-height:1.7;">
+              <div><strong>Bank Name:</strong> Maybank</div>
+              <div><strong>Account Name:</strong> Farish Syahmi</div>
+              <div><strong>Account Number:</strong> <code style="font-size:0.92rem;color:var(--text);">162067762483</code></div>
+            </div>
+            <div style="margin-top:10px;">
+              <button type="button" class="primary" onclick="copyText('162067762483', 'Maybank account copied!')">📋 Copy Account No.</button>
+            </div>
+          </div>
+          <div style="text-align:center;flex-shrink:0;">
+            <img src="/assets/paypal-qr.jpg" alt="Scan to donate via PayPal" style="width:136px;height:136px;border-radius:10px;background:#ffffff;padding:4px;display:block;border:1px solid var(--border);" />
+            <div style="font-size:0.74rem;color:var(--muted);margin-top:5px;font-weight:600;">Scan with PayPal</div>
+          </div>
         </div>
       </div>
     </div>
@@ -1423,7 +1432,7 @@
       if (id === "aboutModal" && latestStats) {
         const h = latestStats.health || {};
         document.getElementById("aboutBody").innerHTML =
-          `<div><strong>WattPulse v1.2.4</strong> (Publisher: <strong>RishCosine</strong>) — Standalone PC Power &amp; Cost Monitor</div>` +
+          `<div><strong>WattPulse v1.2.5</strong> (Publisher: <strong>RishCosine</strong>) — Standalone PC Power &amp; Cost Monitor</div>` +
           `<div>CPU Sensor: <code>${h.cpu_mode || "--"}</code> • GPU Sensor: <code>${h.gpu_mode || "--"}</code></div>` +
           `<div>RAM Footprint: <strong>${h.total_ram_mb ?? "--"} MB</strong> (Python ${h.tracker_ram_mb ?? "--"} MB + C# ${h.helper_ram_mb ?? "--"} MB)</div>` +
           `<div>Database: ${h.sample_count ?? 0} samples (${h.db_size_kb ?? 0} KB)</div>` +

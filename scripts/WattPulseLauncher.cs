@@ -17,8 +17,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyProduct("WattPulse")]
 [assembly: AssemblyCompany("RishCosine")]
 [assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
-[assembly: AssemblyVersion("1.2.4.0")]
-[assembly: AssemblyFileVersion("1.2.4.0")]
+[assembly: AssemblyVersion("1.2.5.0")]
+[assembly: AssemblyFileVersion("1.2.5.0")]
 
 static class NativeWin32
 {

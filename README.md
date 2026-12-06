@@ -186,4 +186,7 @@ python tracker.py report --preset my_tnb_tou --start 2026-12-01 --end 2026-12-31
   - **Bank:** Maybank
   - **Account Name:** Farish Syahmi
   - **Account Number:** `162067762483`
+  - **PayPal (Scan QR):**
+
+    <img src="assets/paypal-qr.jpg" alt="Donate via PayPal QR" width="180" />
 
