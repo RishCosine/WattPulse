@@ -7,7 +7,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from db import get_db_stats, insert_sample_and_apps, maintain_db
+from db import (
+    DATA_DIR,
+    get_db_stats,
+    insert_sample_and_apps,
+    list_backups,
+    maintain_db,
+    maybe_create_daily_backup,
+)
 from process_monitor import NvmlReader, ProcessMonitor, get_process_ram_mb, trim_working_set
 from tariff import estimate_wall_watts
 
@@ -32,6 +39,8 @@ class PowerCollector:
         self._nvml = NvmlReader()
         self._proc_mon = ProcessMonitor()
 
+        self.paused: bool = False
+        self._resume_reset_needed: bool = False
         self.latest_reading: Dict[str, Any] = {}
         self.latest_apps: List[Dict[str, Any]] = []
         self.last_error: Optional[str] = None
@@ -50,6 +59,13 @@ class PowerCollector:
         self._nvml.close()
         if self._thread:
             self._thread.join(timeout=5)
+
+    def set_paused(self, paused: bool) -> bool:
+        was_paused = self.paused
+        self.paused = bool(paused)
+        if was_paused and not self.paused:
+            self._resume_reset_needed = True
+        return self.paused
 
     def _terminate_helper(self) -> None:
         if self._helper_proc and self._helper_proc.poll() is None:
@@ -77,6 +93,7 @@ class PowerCollector:
         helper_pid = self._helper_proc.pid if (self._helper_proc and self._helper_proc.poll() is None) else None
         helper_ram = get_process_ram_mb(helper_pid) or 0.0
         db_info = get_db_stats()
+        backups = list_backups()
         return {
             "tracker_ram_mb": tracker_ram,
             "helper_ram_mb": helper_ram,
@@ -85,12 +102,25 @@ class PowerCollector:
             "sample_count": db_info["sample_count"],
             "cpu_mode": self._helper_mode,
             "gpu_mode": self._gpu_mode,
+            "paused": self.paused,
+            "data_dir": str(DATA_DIR),
+            "last_backup": backups[0]["created_at"] if backups else None,
         }
+
+    def _find_lhm_dir(self) -> str:
+        if self.dll_path and os.path.exists(self.dll_path):
+            return str(Path(self.dll_path).parent)
+        winget_root = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+        if winget_root.exists():
+            for match in winget_root.rglob("LibreHardwareMonitorLib.dll"):
+                self.dll_path = str(match)
+                return str(match.parent)
+        return ""
 
     def _spawn_cpu_stream(self) -> Optional[subprocess.Popen]:
         root = Path(__file__).parent
         exe_path = root / "bin" / "CpuSensorHelper.exe"
-        lhm_dir = str(Path(self.dll_path).parent) if self.dll_path else ""
+        lhm_dir = self._find_lhm_dir()
 
         if exe_path.exists() and lhm_dir:
             cmd = [str(exe_path), lhm_dir, str(self.interval_s)]
@@ -126,6 +156,7 @@ class PowerCollector:
 
     def _run_loop(self) -> None:
         last_ts = time.monotonic()
+        daily_backup_checked = False
 
         while not self._stop_event.is_set():
             if self._helper_proc is None or self._helper_proc.poll() is not None:
@@ -156,12 +187,20 @@ class PowerCollector:
             except json.JSONDecodeError:
                 continue
 
+            now_mono = time.monotonic()
+            if self._resume_reset_needed:
+                last_ts = now_mono
+                self._resume_reset_needed = False
+
+            if self.paused:
+                last_ts = now_mono
+                continue
+
             cpu_w = float(cpu_data.get("cpu_package_w") or 0.0)
             cpu_load = cpu_data.get("cpu_load_pct")
             gpu_w, gpu_util, gpu_pstate, gpu_pid_scores, gpu_mode = self._nvml.read_gpu()
             self._gpu_mode = gpu_mode
 
-            now_mono = time.monotonic()
             elapsed = min(max(1.0, now_mono - last_ts), self.interval_s * 3.0)
             last_ts = now_mono
 
@@ -207,10 +246,17 @@ class PowerCollector:
             self.latest_apps = apps
             self.last_error = None
 
+            if not daily_backup_checked:
+                daily_backup_checked = True
+                try:
+                    maybe_create_daily_backup()
+                except Exception:
+                    pass
+
             self._sample_counter += 1
             if self._sample_counter == 2 or self._sample_counter % 60 == 0:
                 trim_working_set()
-            if self._sample_counter % 360 == 0:  # ~once per hour at 10s interval
+            if self._sample_counter % 360 == 0:
                 try:
                     maintain_db(self.retention_days)
                 except Exception:

@@ -1,40 +1,40 @@
-# WattPulse — PC Wattage & Global Electricity Cost Tracker
+# WattPulse — PC Power & Electricity Cost Monitor
 
-A lightweight, low-RAM Python + C# system that continuously measures your PC's live wattage, attributes power per app/game (**Detail Mode**), and calculates electricity costs across **any region** or custom tariff.
+A lightweight, low-RAM desktop monitor that continuously records your PC's live wattage, breaks down power by app/game (**Detail Mode**), protects your history with automatic daily SQLite backups, and calculates electricity costs for **any region or custom tariff**.
 
-## Key Features
-- **Low-RAM Native Sensors:**
-  - **CPU Package Power** via a compiled 64-bit C# helper (`bin/CpuSensorHelper.exe`) using `LibreHardwareMonitorLib.dll` (no heavy PowerShell runtime).
-  - **GPU Power & Per-Process Utilization** directly via `nvml.dll` (`ctypes`, zero `nvidia-smi.exe` process spawning).
-- **Accurate Wall Estimation:** Load-dependent **80 PLUS PSU efficiency curves** (`Standard`, `Bronze`, `Silver`, `Gold`, `Platinum`, or fixed) + configurable base system overhead and calibration multiplier.
-- **Global & Custom Tariff Engine:**
-  - Built-in presets for **Malaysia** (TNB RP4 tiers & Time-of-Use, Sabah SESB, Sarawak SEB), **Singapore**, **Indonesia**, **Thailand**, **Philippines**, **US**, **UK**, **EU**, **Australia**, and **Japan**.
-  - **Custom / Special Case** mode supporting any currency, Flat rate, Time-of-Use (Peak/Off-Peak by timestamp), Progressive Tiered blocks (with household baseline kWh), surcharges (AFA/ICPT), tax %, and fixed monthly fee.
-- **Detail Mode:** Win32 + NVML per-app/game/browser/system attribution stored in hourly SQLite rollups (`app_hourly`).
+## Download & Install (Windows x64)
+1. Download **`WattPulse-Windows-x64.zip`** from the [Releases](../../releases) page and extract it anywhere (e.g., `C:\Apps\WattPulse`).
+2. Right-click or double-click **`Install-WattPulse.bat`** (accept the Administrator prompt so hardware power sensors and auto-start can be registered).
+3. Launch **`WattPulse`** from your Desktop shortcut (or open **http://127.0.0.1:8765**).
 
-## Usage
+> **Requirements:** Windows 10/11 (64-bit), Python 3.10+, and LibreHardwareMonitor (`Install-WattPulse.bat` installs it via `winget` if missing).
 
-### Auto-start in background on Windows logon (Recommended)
-Run once from an **Administrator** PowerShell terminal:
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1
-```
-Open the dashboard at **http://127.0.0.1:8765**.
+## Features
+- **Top Menu Bar UI/UX (`WattPulse` | `Workspace` | `View` | `Data` | `Help`):**
+  - **View Menu:** Adjust UI Size (`85%`, `100%`, `115%`, `130%`), Content Width, Theme (`Obsidian Dark`, `Midnight Slate`, `Clean Light`), or toggle the collapsible sidebar (`Ctrl+B`).
+  - **Data Menu:** One-click **Import** (`.wattpulse.json` / `.db` with **Safe Merge** or **Replace**) and **Export** (`.wattpulse.json`, `.db`, `.csv`) right from the top bar.
+- **Zero-Data-Loss Persistence:**
+  - All data is saved automatically outside the app folder in **`%LOCALAPPDATA%\WattPulse\`** (`wattage.db`, `config.json`, `backups/`) so app updates never wipe your history.
+  - Uses SQLite WAL mode, startup integrity verification (`PRAGMA quick_check`), automatic daily backups, and automatic `pre-import` / `pre-restore` safety snapshots.
+- **Low-RAM Native Sensors (~19 MB total):**
+  - Native 64-bit C# CPU sensor helper (`CpuSensorHelper.exe`) + direct `nvml.dll` GPU telemetry (`ctypes`) with automatic working-set trimming.
+- **Global & Custom Tariffs:**
+  - 16 built-in presets (Malaysia TNB RP4 tiers & ToU, Sabah SESB, Sarawak SEB, Singapore SP Group, Indonesia PLN, Thailand MEA, Philippines Meralco, US, UK, EU, AU, JP) + **Custom / Special Case** mode (any currency, Flat, Time-of-Use, Progressive Tiered blocks, surcharge, tax %, fixed monthly charge).
+- **Detail Mode & Budget Tracking:**
+  - Per-app/game/browser/system wattage attribution and monthly budget progress + chart wattage ceiling.
 
-### Run manually
-From an **Administrator** terminal:
-```powershell
-python tracker.py run
-```
+## Keyboard Shortcuts
+- `Alt+1..5` — Switch workspace views
+- `Ctrl+B` — Toggle sidebar
+- `Ctrl+I` / `Ctrl+E` — Import / Export backup
+- `Ctrl+S` — Create backup snapshot now
+- `Ctrl+P` — Pause / resume live tracking
+- `Ctrl+,` — Region & Calibration settings
+- `?` — Shortcuts help
 
-### Print CLI Report
+## CLI Report
 ```powershell
 python tracker.py report
 python tracker.py report --details
 python tracker.py report --preset sg_sp --start 2026-12-01 --end 2026-12-31
-```
-
-### Remove auto-start
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall_autostart.ps1
 ```

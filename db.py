@@ -1,61 +1,445 @@
 import csv
 import io
+import os
+import shutil
 import sqlite3
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DB_PATH = Path(__file__).parent / "data" / "wattage.db"
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "WattPulse"
+DB_PATH = DATA_DIR / "wattage.db"
+BACKUP_DIR = DATA_DIR / "backups"
+USER_CONFIG_PATH = DATA_DIR / "config.json"
 
 
 def get_connection(db_path: Path = DB_PATH) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = sqlite3.connect(str(db_path), timeout=20)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
     return conn
+
+
+def _init_schema(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS samples (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL,
+            epoch REAL NOT NULL,
+            interval_s REAL NOT NULL,
+            cpu_w REAL NOT NULL,
+            gpu_w REAL NOT NULL,
+            overhead_w REAL NOT NULL,
+            wall_w REAL NOT NULL,
+            wh REAL NOT NULL,
+            gpu_util REAL,
+            gpu_pstate TEXT
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_samples_epoch ON samples(epoch);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);")
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS app_hourly (
+            hour_bucket TEXT NOT NULL,
+            epoch_hour REAL NOT NULL,
+            app_name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            tracked_s REAL NOT NULL DEFAULT 0,
+            cpu_wh REAL NOT NULL DEFAULT 0,
+            gpu_wh REAL NOT NULL DEFAULT 0,
+            wall_wh REAL NOT NULL DEFAULT 0,
+            peak_w REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_bucket, app_name)
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_app_hourly_epoch ON app_hourly(epoch_hour);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_app_hourly_cat ON app_hourly(category);")
 
 
 def init_db(db_path: Path = DB_PATH) -> None:
     with get_connection(db_path) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS samples (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ts TEXT NOT NULL,
-                epoch REAL NOT NULL,
-                interval_s REAL NOT NULL,
-                cpu_w REAL NOT NULL,
-                gpu_w REAL NOT NULL,
-                overhead_w REAL NOT NULL,
-                wall_w REAL NOT NULL,
-                wh REAL NOT NULL,
-                gpu_util REAL,
-                gpu_pstate TEXT
-            );
-            """
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_samples_epoch ON samples(epoch);")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);")
+        _init_schema(conn)
 
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS app_hourly (
-                hour_bucket TEXT NOT NULL,
-                epoch_hour REAL NOT NULL,
-                app_name TEXT NOT NULL,
-                category TEXT NOT NULL,
-                tracked_s REAL NOT NULL DEFAULT 0,
-                cpu_wh REAL NOT NULL DEFAULT 0,
-                gpu_wh REAL NOT NULL DEFAULT 0,
-                wall_wh REAL NOT NULL DEFAULT 0,
-                peak_w REAL NOT NULL DEFAULT 0,
-                PRIMARY KEY (hour_bucket, app_name)
-            );
-            """
+
+def _sqlite_online_copy(src_path: Path, dst_path: Path) -> None:
+    """Safely copy an SQLite DB (including WAL contents) using SQLite's online backup API."""
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    src_conn = sqlite3.connect(str(src_path), timeout=20)
+    dst_conn = sqlite3.connect(str(dst_path), timeout=20)
+    try:
+        src_conn.backup(dst_conn)
+        dst_conn.commit()
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+
+def _quick_check(db_path: Path) -> bool:
+    if not db_path.exists() or db_path.stat().st_size == 0:
+        return False
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=10)
+        try:
+            row = conn.execute("PRAGMA quick_check;").fetchone()
+            return bool(row and row[0] == "ok")
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def migrate_legacy_data(repo_dir: Path) -> None:
+    """Move legacy repo-local DB & config into persistent %LOCALAPPDATA%\\WattPulse\\."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+
+    legacy_db = repo_dir / "data" / "wattage.db"
+    if not DB_PATH.exists() and legacy_db.exists() and _quick_check(legacy_db):
+        tmp = DATA_DIR / "wattage.migrate.tmp.db"
+        try:
+            _sqlite_online_copy(legacy_db, tmp)
+            if _quick_check(tmp):
+                os.replace(tmp, DB_PATH)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+    legacy_cfg = repo_dir / "config.json"
+    if not USER_CONFIG_PATH.exists() and legacy_cfg.exists():
+        shutil.copy2(legacy_cfg, USER_CONFIG_PATH)
+
+
+def _prune_backups() -> None:
+    if not BACKUP_DIR.exists():
+        return
+    daily = sorted(BACKUP_DIR.glob("daily-*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in daily[14:]:
+        old.unlink(missing_ok=True)
+
+    other = sorted(
+        [p for p in BACKUP_DIR.glob("*.db") if not p.name.startswith("daily-")],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for old in other[20:]:
+        old.unlink(missing_ok=True)
+
+
+def create_backup(prefix: str = "manual", db_path: Path = DB_PATH) -> Path:
+    """Create an atomic, verified SQLite snapshot inside BACKUP_DIR."""
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    if not db_path.exists():
+        init_db(db_path)
+
+    stamp = datetime.now().strftime("%Y-%m-%d" if prefix == "daily" else "%Y-%m-%d_%H%M%S")
+    target = BACKUP_DIR / f"{prefix}-{stamp}.db"
+    tmp = BACKUP_DIR / f".tmp-{prefix}-{os.getpid()}.db"
+    try:
+        _sqlite_online_copy(db_path, tmp)
+        if not _quick_check(tmp):
+            raise RuntimeError("Backup verification failed quick_check.")
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+    _prune_backups()
+    return target
+
+
+def maybe_create_daily_backup(db_path: Path = DB_PATH) -> Optional[Path]:
+    if not db_path.exists():
+        return None
+    today_file = BACKUP_DIR / f"daily-{datetime.now().strftime('%Y-%m-%d')}.db"
+    if today_file.exists():
+        return None
+    return create_backup(prefix="daily", db_path=db_path)
+
+
+def ensure_db_healthy(db_path: Path = DB_PATH) -> None:
+    """Verify DB integrity on startup; auto-recover from latest healthy backup if corrupt."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    if not db_path.exists():
+        return
+    if _quick_check(db_path):
+        return
+
+    corrupt_copy = DATA_DIR / f"wattage.corrupt.{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+    try:
+        os.replace(db_path, corrupt_copy)
+    except Exception:
+        pass
+
+    backups = sorted(BACKUP_DIR.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for b in backups:
+        if _quick_check(b):
+            _sqlite_online_copy(b, db_path)
+            return
+
+
+def list_backups() -> List[Dict[str, Any]]:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    files = sorted(BACKUP_DIR.glob("*.db"), key=lambda p: p.stat().st_mtime, reverse=True)
+    out: List[Dict[str, Any]] = []
+    for p in files:
+        st = p.stat()
+        btype = p.name.split("-")[0] if "-" in p.name else "backup"
+        out.append(
+            {
+                "filename": p.name,
+                "type": btype,
+                "size_kb": round(st.st_size / 1024.0, 1),
+                "created_at": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+            }
         )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_app_hourly_epoch ON app_hourly(epoch_hour);")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_app_hourly_cat ON app_hourly(category);")
+    return out
+
+
+def validate_backup_path(filename: str) -> Path:
+    clean = Path(filename).name
+    if not filename or clean != filename or not clean.endswith(".db"):
+        raise ValueError("Invalid backup filename.")
+    target = BACKUP_DIR / clean
+    if not target.exists():
+        raise FileNotFoundError(f"Backup '{clean}' not found.")
+    return target
+
+
+def restore_backup(filename: str, db_path: Path = DB_PATH) -> Dict[str, Any]:
+    target = validate_backup_path(filename)
+    if not _quick_check(target):
+        raise ValueError("Selected backup failed integrity verification.")
+
+    if db_path.exists() and _quick_check(db_path):
+        create_backup(prefix="pre-restore", db_path=db_path)
+
+    src_conn = sqlite3.connect(str(target), timeout=20)
+    dst_conn = sqlite3.connect(str(db_path), timeout=20)
+    try:
+        src_conn.backup(dst_conn)
+        dst_conn.commit()
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+    init_db(db_path)
+    stats = get_db_stats(db_path)
+    return {"restored": filename, **stats}
+
+
+def create_temp_db_snapshot(db_path: Path = DB_PATH) -> Path:
+    if not db_path.exists():
+        init_db(db_path)
+    fd, tmp_name = tempfile.mkstemp(prefix="wattpulse-export-", suffix=".db")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    _sqlite_online_copy(db_path, tmp_path)
+    return tmp_path
+
+
+def export_full_backup_json(config: Dict[str, Any], db_path: Path = DB_PATH) -> Dict[str, Any]:
+    with get_connection(db_path) as conn:
+        samples = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT ts, epoch, interval_s, cpu_w, gpu_w, overhead_w, wall_w, wh, gpu_util, gpu_pstate FROM samples ORDER BY epoch ASC"
+            ).fetchall()
+        ]
+        app_hourly = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w FROM app_hourly ORDER BY epoch_hour ASC"
+            ).fetchall()
+        ]
+
+    return {
+        "format": "wattpulse-backup-v1",
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "config": config,
+        "samples": samples,
+        "app_hourly": app_hourly,
+    }
+
+
+def _merge_or_replace_rows(
+    conn: sqlite3.Connection,
+    samples: List[Dict[str, Any]],
+    app_hourly: List[Dict[str, Any]],
+    mode: str,
+) -> Dict[str, Any]:
+    if mode == "replace":
+        conn.execute("DELETE FROM samples")
+        conn.execute("DELETE FROM app_hourly")
+
+    existing_epochs = set()
+    if mode != "replace":
+        for r in conn.execute("SELECT ROUND(epoch, 1) AS ep FROM samples").fetchall():
+            existing_epochs.add(r[0])
+
+    sample_batch = []
+    for s in samples:
+        ep = float(s["epoch"])
+        ep_key = round(ep, 1)
+        if mode != "replace" and ep_key in existing_epochs:
+            continue
+        existing_epochs.add(ep_key)
+        sample_batch.append(
+            (
+                str(s["ts"]),
+                ep,
+                float(s["interval_s"]),
+                float(s["cpu_w"]),
+                float(s["gpu_w"]),
+                float(s.get("overhead_w", 18.0)),
+                float(s["wall_w"]),
+                float(s["wh"]),
+                s.get("gpu_util"),
+                s.get("gpu_pstate"),
+            )
+        )
+
+    if sample_batch:
+        conn.executemany(
+            """
+            INSERT INTO samples (ts, epoch, interval_s, cpu_w, gpu_w, overhead_w, wall_w, wh, gpu_util, gpu_pstate)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            sample_batch,
+        )
+
+    app_batch = [
+        (
+            str(a["hour_bucket"]),
+            float(a["epoch_hour"]),
+            str(a["app_name"]),
+            str(a.get("category", "App")),
+            float(a.get("tracked_s", 0.0)),
+            float(a.get("cpu_wh", 0.0)),
+            float(a.get("gpu_wh", 0.0)),
+            float(a.get("wall_wh", 0.0)),
+            float(a.get("peak_w", 0.0)),
+        )
+        for a in app_hourly
+    ]
+
+    if app_batch:
+        conn.executemany(
+            """
+            INSERT INTO app_hourly (hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(hour_bucket, app_name) DO UPDATE SET
+                category = excluded.category,
+                tracked_s = MAX(app_hourly.tracked_s, excluded.tracked_s),
+                cpu_wh = MAX(app_hourly.cpu_wh, excluded.cpu_wh),
+                gpu_wh = MAX(app_hourly.gpu_wh, excluded.gpu_wh),
+                wall_wh = MAX(app_hourly.wall_wh, excluded.wall_wh),
+                peak_w = MAX(app_hourly.peak_w, excluded.peak_w)
+            """,
+            app_batch,
+        )
+
+    return {
+        "imported_samples": len(sample_batch),
+        "imported_app_rows": len(app_batch),
+        "mode": mode,
+    }
+
+
+def import_backup_json(payload: Dict[str, Any], mode: str = "merge", db_path: Path = DB_PATH) -> Dict[str, Any]:
+    if mode not in ("merge", "replace"):
+        raise ValueError("mode must be 'merge' or 'replace'.")
+    samples = payload.get("samples")
+    app_hourly = payload.get("app_hourly", [])
+    if not isinstance(samples, list) or not isinstance(app_hourly, list):
+        raise ValueError("Invalid backup JSON: missing 'samples' list.")
+
+    if db_path.exists() and _quick_check(db_path):
+        create_backup(prefix="pre-import", db_path=db_path)
+
+    with get_connection(db_path) as conn:
+        _init_schema(conn)
+        result = _merge_or_replace_rows(conn, samples, app_hourly, mode)
+
+    return {**result, **get_db_stats(db_path)}
+
+
+def import_backup_db(raw_bytes: bytes, mode: str = "merge", db_path: Path = DB_PATH) -> Dict[str, Any]:
+    if mode not in ("merge", "replace"):
+        raise ValueError("mode must be 'merge' or 'replace'.")
+    if not raw_bytes.startswith(b"SQLite format 3\x00"):
+        raise ValueError("Uploaded file is not a valid SQLite database.")
+
+    fd, tmp_name = tempfile.mkstemp(prefix="wattpulse-import-", suffix=".db")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_bytes(raw_bytes)
+        if not _quick_check(tmp_path):
+            raise ValueError("Uploaded SQLite database failed integrity check.")
+
+        src_conn = sqlite3.connect(str(tmp_path), timeout=15)
+        src_conn.row_factory = sqlite3.Row
+        try:
+            tables = {
+                r[0] for r in src_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "samples" not in tables:
+                raise ValueError("Uploaded database does not contain a 'samples' table.")
+
+            if db_path.exists() and _quick_check(db_path):
+                create_backup(prefix="pre-import", db_path=db_path)
+
+            if mode == "replace":
+                dst_conn = sqlite3.connect(str(db_path), timeout=20)
+                try:
+                    src_conn.backup(dst_conn)
+                    dst_conn.commit()
+                finally:
+                    dst_conn.close()
+                init_db(db_path)
+                stats = get_db_stats(db_path)
+                return {
+                    "imported_samples": stats["sample_count"],
+                    "imported_app_rows": 0,
+                    "mode": "replace",
+                    **stats,
+                }
+
+            samples = [
+                dict(r)
+                for r in src_conn.execute(
+                    "SELECT ts, epoch, interval_s, cpu_w, gpu_w, overhead_w, wall_w, wh, gpu_util, gpu_pstate FROM samples"
+                ).fetchall()
+            ]
+            app_hourly = (
+                [
+                    dict(r)
+                    for r in src_conn.execute(
+                        "SELECT hour_bucket, epoch_hour, app_name, category, tracked_s, cpu_wh, gpu_wh, wall_wh, peak_w FROM app_hourly"
+                    ).fetchall()
+                ]
+                if "app_hourly" in tables
+                else []
+            )
+        finally:
+            src_conn.close()
+
+        with get_connection(db_path) as conn:
+            _init_schema(conn)
+            result = _merge_or_replace_rows(conn, samples, app_hourly, mode="merge")
+
+        return {**result, **get_db_stats(db_path)}
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def insert_sample_and_apps(
@@ -386,3 +770,4 @@ def maintain_db(retention_days: int = 90, db_path: Path = DB_PATH) -> None:
     with get_connection(db_path) as conn:
         conn.execute("DELETE FROM samples WHERE epoch < ?", (cutoff,))
         conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+    maybe_create_daily_backup(db_path)

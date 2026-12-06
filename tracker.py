@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -12,24 +13,37 @@ from urllib.parse import parse_qs, urlparse
 
 from collector import PowerCollector
 from db import (
+    DATA_DIR,
+    USER_CONFIG_PATH,
+    create_backup,
+    create_temp_db_snapshot,
+    ensure_db_healthy,
     export_apps_csv,
     export_csv,
+    export_full_backup_json,
     get_app_breakdown,
     get_daily_breakdown,
     get_latest_sample,
     get_recent_series,
     get_summary,
+    import_backup_db,
+    import_backup_json,
     init_db,
+    list_backups,
+    migrate_legacy_data,
+    restore_backup,
+    validate_backup_path,
 )
 from tariff import PSU_RATING_LABELS, calculate_cost, get_presets_catalog, resolve_tariff
 
 ROOT_DIR = Path(__file__).parent
-CONFIG_PATH = ROOT_DIR / "config.json"
+DEFAULT_CONFIG_PATH = ROOT_DIR / "config.json"
 WEB_INDEX_PATH = ROOT_DIR / "web" / "index.html"
+MAX_IMPORT_BYTES = 50 * 1024 * 1024
 
 
 def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Migrate legacy config keys cleanly into structured hardware + tariff schema."""
+    """Migrate legacy config keys cleanly into structured hardware + tariff + budget + ui schema."""
     cfg = dict(raw)
     if "hardware" not in cfg:
         cfg["hardware"] = {
@@ -48,18 +62,32 @@ def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
             "above_1500": "my_tnb_above_1500",
         }.get(tier, "my_tnb_under_800")
         cfg["tariff"] = {"preset": preset}
+    if "budget" not in cfg or not isinstance(cfg["budget"], dict):
+        cfg["budget"] = {"monthly_cost_limit": 40.0, "watt_ceiling": 250.0}
+    else:
+        cfg["budget"].setdefault("monthly_cost_limit", 40.0)
+        cfg["budget"].setdefault("watt_ceiling", 250.0)
+    if "ui" not in cfg or not isinstance(cfg["ui"], dict):
+        cfg["ui"] = {"scale": 100, "width": "default", "theme": "obsidian", "sidebar_collapsed": False}
+    else:
+        cfg["ui"].setdefault("scale", 100)
+        cfg["ui"].setdefault("width", "default")
+        cfg["ui"].setdefault("theme", "obsidian")
+        cfg["ui"].setdefault("sidebar_collapsed", False)
     cfg.setdefault("detail_mode_enabled", True)
     cfg.setdefault("raw_sample_retention_days", 90)
     return cfg
 
 
 def load_config() -> Dict[str, Any]:
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    cfg_file = USER_CONFIG_PATH if USER_CONFIG_PATH.exists() else DEFAULT_CONFIG_PATH
+    with open(cfg_file, "r", encoding="utf-8") as f:
         return normalize_config(json.load(f))
 
 
 def save_config(cfg: Dict[str, Any]) -> None:
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+    USER_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(USER_CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
 
 
@@ -148,18 +176,27 @@ def build_stats_payload(
     latest_apps = list(collector.latest_apps) if collector else []
     rate_info = calculate_cost(1.0, tariff_cfg, preset_override=preset)
     for a in latest_apps:
-        hourly_kwh = a["wall_w"] / 1000.0
-        a["cost_per_hour"] = round(hourly_kwh * rate_info["effective_rate"], 4)
+        a["cost_per_hour"] = round((a["wall_w"] / 1000.0) * rate_info["effective_rate"], 4)
+
+    backups = list_backups()
 
     return {
         "now": now.isoformat(timespec="seconds"),
         "latest": latest,
         "latest_apps": latest_apps,
         "collector_error": collector.last_error if collector else None,
+        "paused": collector.paused if collector else False,
         "health": collector.get_health() if collector else {},
+        "backups_summary": {
+            "count": len(backups),
+            "latest": backups[0] if backups else None,
+            "data_dir": str(DATA_DIR),
+        },
         "tariff": {**tariff_cfg, "effective_rate": rate_info["effective_rate"]},
         "presets": get_presets_catalog(),
         "psu_ratings": PSU_RATING_LABELS,
+        "budget": config.get("budget", {"monthly_cost_limit": 40.0, "watt_ceiling": 250.0}),
+        "ui": config.get("ui", {"scale": 100, "width": "default", "theme": "obsidian", "sidebar_collapsed": False}),
         "config": config,
         "today": today_stats,
         "this_month": month_stats,
@@ -200,7 +237,6 @@ def build_apps_payload(
     if category and category.lower() != "all":
         live = [a for a in live if a["category"].lower() == category.lower()]
     for a in live:
-        a = dict(a)
         a["cost_per_hour"] = round((a["wall_w"] / 1000.0) * rate_info["effective_rate"], 4)
 
     return {
@@ -210,6 +246,56 @@ def build_apps_payload(
         "live": live,
         "historical": historical,
     }
+
+
+def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, Any]:
+    updated = dict(cfg)
+    if "poll_interval_seconds" in body:
+        updated["poll_interval_seconds"] = max(2, min(300, int(body["poll_interval_seconds"])))
+    if "detail_mode_enabled" in body:
+        updated["detail_mode_enabled"] = bool(body["detail_mode_enabled"])
+
+    if "hardware" in body and isinstance(body["hardware"], dict):
+        hw = dict(updated.get("hardware", {}))
+        for k in ("system_overhead_watts", "psu_rated_watts", "psu_efficiency", "calibration_multiplier"):
+            if k in body["hardware"] and body["hardware"][k] is not None:
+                hw[k] = float(body["hardware"][k])
+        if "psu_rating" in body["hardware"]:
+            hw["psu_rating"] = str(body["hardware"]["psu_rating"])
+        updated["hardware"] = hw
+
+    if "tariff" in body and isinstance(body["tariff"], dict):
+        t = dict(updated.get("tariff", {}))
+        for k in (
+            "preset", "currency", "mode", "flat_rate", "peak_rate", "offpeak_rate",
+            "peak_start_hour", "peak_end_hour", "surcharge_per_kwh", "tax_pct",
+            "fixed_monthly_charge", "household_baseline_kwh", "tiered_blocks",
+        ):
+            if k in body["tariff"]:
+                t[k] = body["tariff"][k]
+        updated["tariff"] = t
+
+    if "budget" in body and isinstance(body["budget"], dict):
+        b = dict(updated.get("budget", {}))
+        if "monthly_cost_limit" in body["budget"] and body["budget"]["monthly_cost_limit"] is not None:
+            b["monthly_cost_limit"] = max(0.0, float(body["budget"]["monthly_cost_limit"]))
+        if "watt_ceiling" in body["budget"] and body["budget"]["watt_ceiling"] is not None:
+            b["watt_ceiling"] = max(0.0, float(body["budget"]["watt_ceiling"]))
+        updated["budget"] = b
+
+    if "ui" in body and isinstance(body["ui"], dict):
+        u = dict(updated.get("ui", {}))
+        if "scale" in body["ui"] and body["ui"]["scale"] is not None:
+            u["scale"] = max(75, min(140, int(body["ui"]["scale"])))
+        if "width" in body["ui"] and body["ui"]["width"] in ("compact", "default", "wide", "full"):
+            u["width"] = body["ui"]["width"]
+        if "theme" in body["ui"] and body["ui"]["theme"] in ("obsidian", "midnight", "light"):
+            u["theme"] = body["ui"]["theme"]
+        if "sidebar_collapsed" in body["ui"]:
+            u["sidebar_collapsed"] = bool(body["ui"]["sidebar_collapsed"])
+        updated["ui"] = u
+
+    return updated
 
 
 def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
@@ -225,17 +311,29 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_bytes(self, data: bytes, content_type: str, filename: str = "") -> None:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _read_body_bytes(self) -> bytes:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0:
+                return b""
+            if length > MAX_IMPORT_BYTES:
+                raise ValueError("Upload exceeds 50 MB limit.")
+            return self.rfile.read(length)
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
 
             if parsed.path in ("/", "/index.html"):
-                html = WEB_INDEX_PATH.read_bytes()
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(html)))
-                self.end_headers()
-                self.wfile.write(html)
+                self._send_bytes(WEB_INDEX_PATH.read_bytes(), "text/html; charset=utf-8")
                 return
 
             if parsed.path == "/api/stats":
@@ -257,15 +355,15 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                 return
 
             if parsed.path == "/api/apps":
-                period = qs.get("period", ["today"])[0]
-                category = qs.get("category", [""])[0]
-                preset = qs.get("preset", [""])[0]
-                start_str = qs.get("start", [""])[0]
-                end_str = qs.get("end", [""])[0]
                 try:
                     payload = build_apps_payload(
-                        config_ref["data"], collector, period=period,
-                        category=category, preset=preset, start_str=start_str, end_str=end_str,
+                        config_ref["data"],
+                        collector,
+                        period=qs.get("period", ["today"])[0],
+                        category=qs.get("category", [""])[0],
+                        preset=qs.get("preset", [""])[0],
+                        start_str=qs.get("start", [""])[0],
+                        end_str=qs.get("end", [""])[0],
                     )
                     self._send_json(payload)
                 except Exception as exc:
@@ -274,71 +372,131 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
 
             if parsed.path == "/api/export.csv":
                 s_dt, e_dt = _resolve_period_bounds("", qs.get("start", [""])[0], qs.get("end", [""])[0])
-                csv_text = export_csv(s_dt, e_dt).encode("utf-8")
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition", 'attachment; filename="pc-wattage-history.csv"')
-                self.send_header("Content-Length", str(len(csv_text)))
-                self.end_headers()
-                self.wfile.write(csv_text)
+                csv_bytes = export_csv(s_dt, e_dt).encode("utf-8")
+                self._send_bytes(csv_bytes, "text/csv; charset=utf-8", "wattpulse-history.csv")
                 return
 
             if parsed.path == "/api/export-apps.csv":
-                period = qs.get("period", ["month"])[0]
-                s_dt, e_dt = _resolve_period_bounds(period, qs.get("start", [""])[0], qs.get("end", [""])[0])
-                csv_text = export_apps_csv(s_dt, e_dt).encode("utf-8")
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition", 'attachment; filename="pc-app-wattage.csv"')
-                self.send_header("Content-Length", str(len(csv_text)))
-                self.end_headers()
-                self.wfile.write(csv_text)
+                s_dt, e_dt = _resolve_period_bounds(
+                    qs.get("period", ["month"])[0], qs.get("start", [""])[0], qs.get("end", [""])[0]
+                )
+                csv_bytes = export_apps_csv(s_dt, e_dt).encode("utf-8")
+                self._send_bytes(csv_bytes, "text/csv; charset=utf-8", "wattpulse-apps.csv")
+                return
+
+            if parsed.path == "/api/export/backup.json":
+                stamp = datetime.now().strftime("%Y-%m-%d")
+                payload = export_full_backup_json(config_ref["data"])
+                raw = json.dumps(payload, indent=2).encode("utf-8")
+                self._send_bytes(raw, "application/json; charset=utf-8", f"wattpulse-backup-{stamp}.wattpulse.json")
+                return
+
+            if parsed.path == "/api/export/wattage.db":
+                stamp = datetime.now().strftime("%Y-%m-%d")
+                tmp_path = create_temp_db_snapshot()
+                try:
+                    raw = tmp_path.read_bytes()
+                finally:
+                    tmp_path.unlink(missing_ok=True)
+                self._send_bytes(raw, "application/x-sqlite3", f"wattpulse-{stamp}.db")
+                return
+
+            if parsed.path == "/api/backups":
+                self._send_json({"data_dir": str(DATA_DIR), "backups": list_backups()})
+                return
+
+            if parsed.path == "/api/backups/download":
+                name = qs.get("name", [""])[0]
+                try:
+                    target = validate_backup_path(name)
+                    self._send_bytes(target.read_bytes(), "application/x-sqlite3", target.name)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
-            if parsed.path != "/api/config":
-                self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
+            qs = parse_qs(parsed.query)
+
+            if parsed.path == "/api/config":
+                try:
+                    body = json.loads(self._read_body_bytes().decode("utf-8"))
+                    cfg = _apply_config_update(config_ref["data"], body)
+                    save_config(cfg)
+                    config_ref["data"] = cfg
+                    collector.reload_config(cfg)
+                    self._send_json({"ok": True, "config": cfg})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
 
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length).decode("utf-8"))
-                cfg = dict(config_ref["data"])
+            if parsed.path == "/api/import/json":
+                mode = qs.get("mode", ["merge"])[0]
+                restore_cfg = qs.get("restore_config", ["0"])[0] == "1"
+                try:
+                    payload = json.loads(self._read_body_bytes().decode("utf-8"))
+                    res = import_backup_json(payload, mode=mode)
+                    if restore_cfg and isinstance(payload.get("config"), dict):
+                        cfg = _apply_config_update(config_ref["data"], payload["config"])
+                        save_config(cfg)
+                        config_ref["data"] = cfg
+                        collector.reload_config(cfg)
+                        res["config_restored"] = True
+                    self._send_json({"ok": True, **res})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
 
-                if "poll_interval_seconds" in body:
-                    cfg["poll_interval_seconds"] = max(2, min(300, int(body["poll_interval_seconds"])))
-                if "detail_mode_enabled" in body:
-                    cfg["detail_mode_enabled"] = bool(body["detail_mode_enabled"])
+            if parsed.path == "/api/import/db":
+                mode = qs.get("mode", ["merge"])[0]
+                try:
+                    raw = self._read_body_bytes()
+                    res = import_backup_db(raw, mode=mode)
+                    self._send_json({"ok": True, **res})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
 
-                if "hardware" in body and isinstance(body["hardware"], dict):
-                    hw = dict(cfg.get("hardware", {}))
-                    for k in ("system_overhead_watts", "psu_rated_watts", "psu_efficiency", "calibration_multiplier"):
-                        if k in body["hardware"] and body["hardware"][k] is not None:
-                            hw[k] = float(body["hardware"][k])
-                    if "psu_rating" in body["hardware"]:
-                        hw["psu_rating"] = str(body["hardware"]["psu_rating"])
-                    cfg["hardware"] = hw
+            if parsed.path == "/api/backups/create":
+                try:
+                    path = create_backup(prefix="manual")
+                    self._send_json({"ok": True, "filename": path.name, "backups": list_backups()})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
 
-                if "tariff" in body and isinstance(body["tariff"], dict):
-                    t = dict(cfg.get("tariff", {}))
-                    for k in (
-                        "preset", "currency", "mode", "flat_rate", "peak_rate", "offpeak_rate",
-                        "peak_start_hour", "peak_end_hour", "surcharge_per_kwh", "tax_pct",
-                        "fixed_monthly_charge", "household_baseline_kwh", "tiered_blocks",
-                    ):
-                        if k in body["tariff"]:
-                            t[k] = body["tariff"][k]
-                    cfg["tariff"] = t
+            if parsed.path == "/api/backups/restore":
+                try:
+                    body = json.loads(self._read_body_bytes().decode("utf-8"))
+                    res = restore_backup(str(body.get("filename", "")))
+                    self._send_json({"ok": True, **res})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
 
-                save_config(cfg)
-                config_ref["data"] = cfg
-                collector.reload_config(cfg)
-                self._send_json({"ok": True, "config": cfg})
-            except Exception as exc:
-                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            if parsed.path == "/api/open-data-folder":
+                try:
+                    DATA_DIR.mkdir(parents=True, exist_ok=True)
+                    os.startfile(str(DATA_DIR))
+                    self._send_json({"ok": True, "data_dir": str(DATA_DIR)})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+            if parsed.path == "/api/tracking/toggle":
+                try:
+                    raw = self._read_body_bytes()
+                    body = json.loads(raw.decode("utf-8")) if raw else {}
+                    paused = bool(body["paused"]) if "paused" in body else (not collector.paused)
+                    new_state = collector.set_paused(paused)
+                    self._send_json({"ok": True, "paused": new_state})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+            self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
     return DashboardHandler
 
@@ -352,8 +510,9 @@ def print_cli_report(
 ) -> None:
     payload = build_stats_payload(config, collector=None, preset=preset, start_str=start_str, end_str=end_str)
     cur = payload["tariff"]["currency"]
-    print(f"=== PC Wattage & Electricity Cost Report ({payload['now']}) ===")
+    print(f"=== WattPulse Power & Electricity Cost Report ({payload['now']}) ===")
     print(f"Tariff: {payload['tariff']['name']} ({cur} {payload['tariff']['effective_rate']}/kWh)")
+    print(f"Data Folder: {DATA_DIR}")
     print()
 
     def fmt_row(label: str, d: Dict[str, Any]) -> str:
@@ -386,7 +545,7 @@ def print_cli_report(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="PC Wattage Tracker & Global Electricity Cost Calculator")
+    parser = argparse.ArgumentParser(description="WattPulse — PC Wattage Tracker & Global Electricity Cost Calculator")
     sub = parser.add_subparsers(dest="command")
 
     run_p = sub.add_parser("run", help="Run background collector + local web dashboard")
@@ -399,8 +558,13 @@ def main() -> None:
     rep_p.add_argument("--details", action="store_true", help="Show per-app / game wattage breakdown")
 
     args = parser.parse_args()
+
+    migrate_legacy_data(ROOT_DIR)
+    ensure_db_healthy()
     init_db()
     config = load_config()
+    if not USER_CONFIG_PATH.exists():
+        save_config(config)
 
     if args.command == "report":
         print_cli_report(config, preset=args.preset, start_str=args.start, end_str=args.end, details=args.details)
@@ -416,9 +580,9 @@ def main() -> None:
     server: Optional[ThreadingHTTPServer] = None
     if not getattr(args, "no_web", False):
         server = ThreadingHTTPServer((host, port), make_handler(config_ref, collector))
-        print(f"PC Wattage Tracker running at http://{host}:{port}", flush=True)
+        print(f"WattPulse running at http://{host}:{port}", flush=True)
     else:
-        print("PC Wattage Tracker collector running (no web server).", flush=True)
+        print("WattPulse collector running (no web server).", flush=True)
 
     def handle_shutdown(signum: int, frame: Any) -> None:
         collector.stop()

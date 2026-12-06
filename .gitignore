@@ -1,5 +1,6 @@
 data/
 bin/
+dist/
 __pycache__/
 *.pyc
 *.log
