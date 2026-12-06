@@ -279,7 +279,26 @@ def build_apps_payload(
     for item in historical:
         c = calculate_cost(item["wall_kwh"], tariff_cfg, preset_override=preset)
         item["cost"] = c["cost"]
+        item["cost_exact"] = c["cost_exact"]
+        item["wall_wh"] = round(item["wall_kwh"] * 1000.0, 2)
         item["currency"] = c["currency"]
+
+    total_kwh = sum(item["wall_kwh"] for item in historical)
+    total_cost_info = calculate_cost(total_kwh, tariff_cfg, preset_override=preset)
+    max_hrs = max((item["tracked_hours"] for item in historical), default=0.0)
+    combined_avg_w = (total_kwh * 1000.0 / max_hrs) if max_hrs > 0 else 0.0
+    max_peak_w = max((item["peak_w"] for item in historical), default=0.0)
+
+    historical_summary = {
+        "app_count": len(historical),
+        "total_kwh": round(total_kwh, 4),
+        "total_wh": round(total_kwh * 1000.0, 2),
+        "total_cost": total_cost_info["cost"],
+        "total_cost_exact": total_cost_info["cost_exact"],
+        "total_avg_wall_w": round(combined_avg_w, 1),
+        "max_peak_w": round(max_peak_w, 1),
+        "currency": tariff_cfg["currency"],
+    }
 
     live = list(collector.latest_apps) if collector else []
     if category and category.lower() != "all":
@@ -293,6 +312,7 @@ def build_apps_payload(
         "period": period,
         "live": live,
         "historical": historical,
+        "historical_summary": historical_summary,
     }
 
 

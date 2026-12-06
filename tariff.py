@@ -439,6 +439,7 @@ def calculate_cost(
         "energy_cost": round(energy_cost, 2),
         "fixed_cost": round(fixed_cost, 2),
         "cost": round(total_cost, 2),
+        "cost_exact": round(total_cost, 4),
         "effective_rate": round(effective_rate, 5),
     }
 
