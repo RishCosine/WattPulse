@@ -88,7 +88,17 @@
 
     :focus-visible {
       outline: 2px solid var(--accent);
-      outline-offset: 2px;
+      outline-offset: 1px;
+    }
+    select:focus, input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+    select:focus-visible, input:focus-visible {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
     }
 
     .main, .table-wrapper, dialog.app-dialog {
@@ -125,6 +135,7 @@
       padding: 5px 10px;
       border-radius: 6px;
       cursor: pointer;
+      white-space: nowrap;
     }
     .menu-trigger:hover, .menu-item.open .menu-trigger {
       color: var(--text);
@@ -172,7 +183,7 @@
     .menu-check { color: var(--accent); font-weight: 700; width: 14px; display: inline-block; }
     .menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
 
-    .menu-right { display: flex; align-items: center; gap: 8px; }
+    .menu-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .live-pill {
       display: inline-flex; align-items: center; gap: 7px;
       background: var(--surface);
@@ -184,6 +195,8 @@
       font-size: 0.77rem;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
       cursor: pointer;
       transition: border-color 0.15s ease, background 0.15s ease;
     }
@@ -207,27 +220,56 @@
       font-size: 0.76rem;
       font-family: inherit;
       cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
       display: inline-flex; align-items: center; gap: 5px;
     }
     .top-btn:hover { border-color: var(--accent); color: var(--accent); }
-    .top-select {
+    .top-select-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      min-width: 145px;
+      max-width: clamp(145px, 24vw, 285px);
+      flex-shrink: 1;
+    }
+    select.top-select {
+      appearance: none;
+      -webkit-appearance: none;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--text);
       border-radius: 6px;
       height: 28px;
-      padding: 0 8px;
+      line-height: 26px;
+      padding: 0 28px 0 10px;
       font-size: 0.76rem;
       font-family: inherit;
-      max-width: clamp(120px, 20vw, 220px);
+      width: 100%;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      cursor: pointer;
+    }
+    .top-select-caret {
+      position: absolute;
+      right: 1px;
+      top: 1px;
+      bottom: 1px;
+      width: 24px;
+      border-radius: 0 5px 5px 0;
+      background: linear-gradient(90deg, transparent 0%, var(--surface) 32%);
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+      color: var(--muted);
     }
     @media (max-width: 960px) {
       .menubar { padding: 0 8px; }
       .menu-trigger { padding: 5px 7px; font-size: 0.78rem; }
+      .menu-right { gap: 5px; }
       .top-btn { padding: 4px 7px; font-size: 0.74rem; }
+      .top-select-wrap { min-width: 120px; max-width: clamp(120px, 22vw, 210px); }
     }
 
     /* App Body: Sidebar + Main Workspace */
@@ -247,18 +289,15 @@
       transition: width 0.2s ease, padding 0.2s ease;
       flex-shrink: 0;
     }
-    .sidebar.collapsed { width: 60px; padding: 12px 8px; }
+    .sidebar.collapsed { width: 58px; padding: 12px 7px; }
     .sidebar.collapsed .nav-label,
     .sidebar.collapsed .brand-text,
     .sidebar.collapsed .protect-details { display: none; }
-    @media (max-width: 1080px) {
-      .sidebar { width: 58px; padding: 12px 7px; }
-      .sidebar .nav-label,
-      .sidebar .brand-text,
-      .sidebar .protect-details { display: none; }
-      .sidebar .brand-row { justify-content: center; padding: 4px 0 12px; }
-      .sidebar .brand-left { display: none; }
-    }
+    .sidebar.collapsed .brand-row { justify-content: center; padding: 4px 0 12px; }
+    .sidebar.collapsed .brand-left { display: none; }
+    .sidebar.collapsed .nav-btn { justify-content: center; padding: 9px 0; }
+    .sidebar.collapsed .protect-card { padding: 9px 0; display: grid; place-items: center; }
+    .sidebar.collapsed .protect-head { gap: 0; }
 
     .brand-row {
       display: flex; align-items: center; justify-content: space-between;
@@ -360,7 +399,7 @@
       text-decoration: none;
       transition: border-color 0.15s ease, background 0.15s ease;
     }
-    select:focus, input:focus { border-color: var(--accent); }
+    select:focus, input:focus { border-color: var(--accent); outline: none; }
     button.btn, a.btn { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
     button.btn:hover, a.btn:hover { border-color: var(--accent); background: var(--surface-hover); }
     button.primary {
@@ -694,7 +733,12 @@
         <span class="live-dot" id="topDot" aria-hidden="true"></span>
         <span id="topLiveWatts">Live • -- W</span>
       </button>
-      <select class="top-select" id="quickPreset" title="Quick Region / Tariff Switcher" aria-label="Quick Region or Tariff Switcher"></select>
+      <div class="top-select-wrap">
+        <select class="top-select" id="quickPreset" title="Quick Region / Tariff Switcher" aria-label="Quick Region or Tariff Switcher"></select>
+        <span class="top-select-caret" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </span>
+      </div>
       <button type="button" class="top-btn" onclick="openModal('importModal')" title="Import Backup (Ctrl+I)">⬆ Import</button>
       <button type="button" class="top-btn" onclick="downloadFile('/api/export/backup.json')" title="Export Full Backup (Ctrl+E)">⬇ Export</button>
     </div>
@@ -709,29 +753,29 @@
             <div class="brand-logo">⚡</div>
             <span class="brand-text">WattPulse</span>
           </div>
-          <button type="button" class="icon-btn" onclick="toggleSidebar()" title="Collapse Sidebar (Ctrl+B)" aria-label="Collapse sidebar">
+          <button type="button" class="icon-btn" id="sidebarToggleBtn" onclick="toggleSidebar()" title="Collapse Sidebar (Ctrl+B)" aria-label="Collapse sidebar">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
           </button>
         </div>
 
         <nav class="nav-list" aria-label="Workspace views">
-          <button type="button" class="nav-btn active" data-view="overview" aria-current="page" onclick="switchView('overview')">
+          <button type="button" class="nav-btn active" data-view="overview" title="Overview" aria-current="page" onclick="switchView('overview')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
             <span class="nav-label">Overview</span>
           </button>
-          <button type="button" class="nav-btn" data-view="detail" onclick="switchView('detail')">
+          <button type="button" class="nav-btn" data-view="detail" title="Detail Mode" onclick="switchView('detail')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4m-2-2v4m7-1h.01M18 11h.01"/></svg>
             <span class="nav-label">Detail Mode</span>
           </button>
-          <button type="button" class="nav-btn" data-view="tariff" onclick="switchView('tariff')">
+          <button type="button" class="nav-btn" data-view="tariff" title="Region &amp; Tariff" onclick="switchView('tariff')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
             <span class="nav-label">Region &amp; Tariff</span>
           </button>
-          <button type="button" class="nav-btn" data-view="budget" onclick="switchView('budget')">
+          <button type="button" class="nav-btn" data-view="budget" title="Budget &amp; Alerts" onclick="switchView('budget')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
             <span class="nav-label">Budget &amp; Alerts</span>
           </button>
-          <button type="button" class="nav-btn" data-view="data" onclick="switchView('data')">
+          <button type="button" class="nav-btn" data-view="data" title="Data &amp; Backups" onclick="switchView('data')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
             <span class="nav-label">Data &amp; Backups</span>
           </button>
@@ -1341,6 +1385,7 @@
     let latestStats = null;
     let latestAppsCache = [];
     let currentUi = { scale: 100, width: "full", theme: "obsidian", sidebar_collapsed: false };
+    let userToggledSidebar = false;
 
     // --- Top Menu Bar Interactions ---
     const menuItems = document.querySelectorAll(".menu-item");
@@ -1378,7 +1423,7 @@
       if (id === "aboutModal" && latestStats) {
         const h = latestStats.health || {};
         document.getElementById("aboutBody").innerHTML =
-          `<div><strong>WattPulse v1.2.3</strong> (Publisher: <strong>RishCosine</strong>) — Standalone PC Power &amp; Cost Monitor</div>` +
+          `<div><strong>WattPulse v1.2.4</strong> (Publisher: <strong>RishCosine</strong>) — Standalone PC Power &amp; Cost Monitor</div>` +
           `<div>CPU Sensor: <code>${h.cpu_mode || "--"}</code> • GPU Sensor: <code>${h.gpu_mode || "--"}</code></div>` +
           `<div>RAM Footprint: <strong>${h.total_ram_mb ?? "--"} MB</strong> (Python ${h.tracker_ram_mb ?? "--"} MB + C# ${h.helper_ram_mb ?? "--"} MB)</div>` +
           `<div>Database: ${h.sample_count ?? 0} samples (${h.db_size_kb ?? 0} KB)</div>` +
@@ -1414,6 +1459,12 @@
       document.documentElement.style.setProperty("--content-max", WIDTH_MAP[currentUi.width] || "1200px");
       document.documentElement.setAttribute("data-theme", currentUi.theme || "obsidian");
       document.getElementById("sidebar").classList.toggle("collapsed", !!currentUi.sidebar_collapsed);
+      const sbToggleBtn = document.getElementById("sidebarToggleBtn");
+      if (sbToggleBtn) {
+        const lbl = currentUi.sidebar_collapsed ? "Expand Sidebar (Ctrl+B)" : "Collapse Sidebar (Ctrl+B)";
+        sbToggleBtn.title = lbl;
+        sbToggleBtn.setAttribute("aria-label", currentUi.sidebar_collapsed ? "Expand sidebar" : "Collapse sidebar");
+      }
 
       document.querySelectorAll(".menu-check").forEach(el => el.textContent = "");
       const sEl = document.getElementById("chk-scale-" + currentUi.scale);
@@ -1436,7 +1487,12 @@
     function setUiScale(scale) { closeMenus(); applyUiPrefs({ scale }, true); showToast(`UI Size: ${scale}%`); }
     function setUiWidth(width) { closeMenus(); applyUiPrefs({ width }, true); showToast(`Width: ${width}`); }
     function setTheme(theme) { closeMenus(); applyUiPrefs({ theme }, true); }
-    function toggleSidebar() { closeMenus(); applyUiPrefs({ sidebar_collapsed: !currentUi.sidebar_collapsed }, true); }
+    function toggleSidebar() {
+      closeMenus();
+      userToggledSidebar = true;
+      applyUiPrefs({ sidebar_collapsed: !currentUi.sidebar_collapsed }, true);
+      setTimeout(() => { if (activeView === "overview") drawChart(chartPoints); }, 220);
+    }
     function toggleFullscreen() {
       closeMenus();
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
@@ -2058,7 +2114,11 @@
         const cur = data.tariff.currency || "RM";
 
         if (!settingsInitialized) {
-          applyUiPrefs(data.ui || {}, false);
+          const initialUi = { ...(data.ui || {}) };
+          if (window.innerWidth <= 1024 && !userToggledSidebar) {
+            initialUi.sidebar_collapsed = true;
+          }
+          applyUiPrefs(initialUi, false);
 
           const qp = document.getElementById("quickPreset");
           const cp = document.getElementById("cfgPreset");

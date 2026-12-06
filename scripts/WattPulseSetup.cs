@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("WattPulse")]
 [assembly: AssemblyCompany("RishCosine")]
 [assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
-[assembly: AssemblyVersion("1.2.3.0")]
-[assembly: AssemblyFileVersion("1.2.3.0")]
+[assembly: AssemblyVersion("1.2.4.0")]
+[assembly: AssemblyFileVersion("1.2.4.0")]
 
 static class SetupTheme
 {
@@ -244,7 +244,7 @@ static class SetupTheme
         {
             key.SetValue("DisplayName", "WattPulse");
             key.SetValue("Publisher", "RishCosine");
-            key.SetValue("DisplayVersion", "1.2.3");
+            key.SetValue("DisplayVersion", "1.2.4");
             key.SetValue("InstallLocation", installDir);
             key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
             key.SetValue("DisplayIcon", iconLoc);
@@ -331,7 +331,7 @@ class InstallForm : Form
         header.Controls.Add(title);
 
         Label sub = new Label();
-        sub.Text = "Version 1.2.3  •  Publisher: RishCosine";
+        sub.Text = "Version 1.2.4  •  Publisher: RishCosine";
         sub.Font = new Font("Segoe UI", 8.8f);
         sub.ForeColor = SetupTheme.Muted;
         sub.Location = new Point(70, 38);
