@@ -531,6 +531,20 @@
         <div class="menu-dropdown">
           <button class="menu-action" onclick="openModal('shortcutsModal')"><span>Keyboard Shortcuts</span><span class="menu-shortcut">?</span></button>
           <button class="menu-action" onclick="openModal('guideModal')"><span>Calibration &amp; Tariff Guide</span></button>
+          <div class="menu-sep"></div>
+          <a class="menu-action" style="text-decoration:none" href="mailto:farishsyahmi2004@gmail.com?subject=WattPulse%20Feedback%20%2F%20Improvement" onclick="closeMenus()"><span>Send Improvement / Feedback</span></a>
+        </div>
+      </div>
+
+      <div class="menu-item">
+        <button class="menu-trigger">About Me</button>
+        <div class="menu-dropdown">
+          <button class="menu-action" onclick="openModal('aboutMeModal')"><span>Developer Background &amp; Donate…</span></button>
+          <div class="menu-sep"></div>
+          <a class="menu-action" style="text-decoration:none" href="mailto:farishsyahmi2004@gmail.com?subject=WattPulse%20Feedback%20%2F%20Improvement" onclick="closeMenus()"><span>Email: farishsyahmi2004@gmail.com</span></a>
+          <button class="menu-action" onclick="copyText('farishsyahmi2004@gmail.com', 'Email copied!')"><span>Copy Email Address</span></button>
+          <div class="menu-sep"></div>
+          <button class="menu-action" onclick="copyText('162067762483', 'Maybank account copied!')"><span>Donate (Maybank: 162067762483)</span></button>
         </div>
       </div>
     </div>
@@ -1135,6 +1149,41 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="aboutMeModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">👨‍💻 About the Developer &amp; Support</div>
+        <button class="icon-btn" onclick="closeModals()">✕</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;font-size:0.85rem;">
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:13px 15px;">
+          <div class="card-label" style="margin-bottom:6px;">Dev Background</div>
+          <div style="line-height:1.7;">
+            <div><strong>Name:</strong> Farish Syahmi</div>
+            <div><strong>From:</strong> Selangor, Malaysia</div>
+            <div><strong>Email for Improvement:</strong> <a href="mailto:farishsyahmi2004@gmail.com?subject=WattPulse%20Feedback%20%2F%20Improvement" style="color:var(--accent);text-decoration:none;">farishsyahmi2004@gmail.com</a></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+            <a class="btn" href="mailto:farishsyahmi2004@gmail.com?subject=WattPulse%20Feedback%20%2F%20Improvement">✉ Send Email</a>
+            <button class="btn" onclick="copyText('farishsyahmi2004@gmail.com', 'Email copied!')">📋 Copy Email</button>
+          </div>
+        </div>
+
+        <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.28);border-radius:10px;padding:13px 15px;">
+          <div class="card-label" style="color:var(--green);margin-bottom:6px;">Donate / Support Development</div>
+          <div style="line-height:1.7;">
+            <div><strong>Bank Name:</strong> Maybank</div>
+            <div><strong>Account Name:</strong> Farish Syahmi</div>
+            <div><strong>Account Number:</strong> <code style="font-size:0.92rem;color:var(--text);">162067762483</code></div>
+          </div>
+          <div style="margin-top:10px;">
+            <button class="primary" onclick="copyText('162067762483', 'Maybank account copied!')">📋 Copy Account No.</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast">Saved!</div>
 
   <script>
@@ -1281,6 +1330,28 @@
       if (activeView === "detail") fetchApps();
       if (activeView === "data") fetchBackups();
       showToast("Telemetry refreshed");
+    }
+
+    function copyText(text, msg) {
+      closeMenus();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(msg)).catch(() => {
+          fallbackCopy(text, msg);
+        });
+      } else {
+        fallbackCopy(text, msg);
+      }
+    }
+
+    function fallbackCopy(text, msg) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); showToast(msg); } catch {}
+      document.body.removeChild(ta);
     }
 
     // --- Keyboard Shortcuts ---

@@ -165,3 +165,15 @@ python tracker.py report --preset my_tnb_tou --start 2026-12-01 --end 2026-12-31
 - **PowerShell complains about execution policy:** Use `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1` (handled automatically by `Install-WattPulse.bat`).
 - **Port `8765` is already in use:** Change `"dashboard_port"` in `%LOCALAPPDATA%\WattPulse\config.json` and restart the `PCWattageTracker` task.
 - **Non-NVIDIA GPU (AMD / Intel):** WattPulse gracefully falls back to `0 W` for NVML GPU power if no NVIDIA GPU is present while continuing to log CPU and system power.
+
+---
+
+## Feedback, About the Developer & Support
+
+- **Developer:** **Farish Syahmi** — Selangor, Malaysia
+- **Email for Improvement / Feedback:** [farishsyahmi2004@gmail.com](mailto:farishsyahmi2004@gmail.com)
+- **Donate / Support Development:**
+  - **Bank:** Maybank
+  - **Account Name:** Farish Syahmi
+  - **Account Number:** `162067762483`
+
