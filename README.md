@@ -77,7 +77,7 @@ A standard Windows GUI installer (**Publisher: RishCosine**)—no batch windows 
 3. Follow the 4-step Setup Wizard (**Welcome → Install Location & Options → Installing → Finish**):
    - Automatically checks & installs Python 3.13 / LibreHardwareMonitor (`PawnIO`) if missing.
    - Extracts WattPulse to `C:\Program Files\WattPulse` (or your chosen folder).
-   - Registers Desktop & Start Menu shortcuts, optional Windows logon auto-start, and adds **WattPulse (Publisher: RishCosine)** to Windows **Settings → Apps → Installed Apps**.
+   - Registers **WattPulse** directly in your **Start Menu & Windows Search**, **Desktop**, **`Win+R` → `wattpulse`**, optional Windows logon auto-start, and **Windows Settings → Apps → Installed Apps** (**Publisher: RishCosine**).
 4. Click **Finish** to launch **WattPulse** immediately!
 
 ---
@@ -85,7 +85,7 @@ A standard Windows GUI installer (**Publisher: RishCosine**)—no batch windows 
 ### Option 2: Portable ZIP (`WattPulse-Windows-x64.zip`)
 
 1. Download **`WattPulse-Windows-x64.zip`** from [**Releases**](https://github.com/RishCosine/WattPulse/releases/latest) and extract it to a permanent folder (e.g., `C:\Apps\WattPulse`).
-2. Double-click **`Install-WattPulse.bat`** (approve UAC), then launch **`WattPulse`** from your Desktop shortcut or open **http://127.0.0.1:8765**.
+2. Double-click **`Install-WattPulse.bat`** (approve UAC). WattPulse will appear in **Start Menu / Windows Search**, **Desktop**, **`Win+R` → `wattpulse`**, and **Settings → Apps → Installed Apps** (**Publisher: RishCosine**), and open automatically.
 
 ---
 

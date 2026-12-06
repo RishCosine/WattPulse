@@ -14,7 +14,7 @@ Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 # Clean up any leftover tracker/sensor processes from earlier runs
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.ProcessId -ne $PID -and (
-        $_.CommandLine -match 'pc-wattage-tracker[\\/]tracker\.py' -or
+        $_.CommandLine -match 'tracker\.py' -or
         $_.CommandLine -match 'cpu_sensor_stream\.ps1' -or
         $_.Name -eq 'CpuSensorHelper.exe'
     )

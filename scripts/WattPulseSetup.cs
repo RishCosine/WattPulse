@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -13,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("WattPulse")]
 [assembly: AssemblyCompany("RishCosine")]
 [assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 static class SetupTheme
 {
@@ -136,6 +137,134 @@ static class SetupTheme
         string userPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "";
         Environment.SetEnvironmentVariable("PATH", machinePath + ";" + userPath, EnvironmentVariableTarget.Process);
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    public static void RefreshShell()
+    {
+        try { SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero); } catch { }
+    }
+
+    public static void ExecuteInstall(string installDir, bool desktopShortcut, bool startMenuShortcut, bool autoStart, Action<int, string, string> progress)
+    {
+        Action<int, string, string> report = progress ?? delegate(int p, string s, string l) { };
+
+        report(10, "Stopping any running WattPulse background tasks…", "[1/6] Stopping previous tracker instances…");
+        StopExistingWattPulse();
+
+        report(22, "Checking Python & LibreHardwareMonitor dependencies…", "[2/6] Verifying Python & sensor driver…");
+        if (!HasPython())
+        {
+            report(26, "Installing Python 3.13 via winget…", "      Installing Python 3.13 silently via winget…");
+            RunHidden("winget", "install --id Python.Python.3.13 --exact --accept-package-agreements --accept-source-agreements --silent", null);
+            RefreshProcessPath();
+        }
+        if (FindLhmDll() == null)
+        {
+            report(35, "Installing LibreHardwareMonitor & PawnIO driver…", "      Installing LibreHardwareMonitor via winget…");
+            RunHidden("winget", "install --id LibreHardwareMonitor.LibreHardwareMonitor --exact --accept-package-agreements --accept-source-agreements --silent", null);
+        }
+
+        report(50, "Extracting WattPulse application files…", "[3/6] Extracting files to " + installDir);
+        Directory.CreateDirectory(installDir);
+        Assembly asm = Assembly.GetExecutingAssembly();
+        using (Stream resStream = asm.GetManifestResourceStream("WattPulse.payload.zip"))
+        {
+            if (resStream == null) throw new Exception("Embedded payload resource 'WattPulse.payload.zip' is missing.");
+            using (ZipArchive archive = new ZipArchive(resStream, ZipArchiveMode.Read))
+            {
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    string destPath = Path.GetFullPath(Path.Combine(installDir, entry.FullName));
+                    if (!destPath.StartsWith(Path.GetFullPath(installDir), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.IsNullOrEmpty(entry.Name))
+                    {
+                        Directory.CreateDirectory(destPath);
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(destPath));
+                        entry.ExtractToFile(destPath, true);
+                    }
+                }
+            }
+        }
+
+        string selfDest = Path.Combine(installDir, "WattPulse-Setup.exe");
+        if (!string.Equals(Path.GetFullPath(Application.ExecutablePath), Path.GetFullPath(selfDest), StringComparison.OrdinalIgnoreCase))
+        {
+            File.Copy(Application.ExecutablePath, selfDest, true);
+        }
+
+        report(70, "Compiling native C# sensor helper…", "[4/6] Building native CpuSensorHelper.exe & WattPulse.exe…");
+        string buildPs1 = Path.Combine(installDir, "scripts", "build_helper.ps1");
+        if (File.Exists(buildPs1))
+        {
+            RunHidden("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + buildPs1 + "\"", installDir);
+        }
+
+        report(85, "Configuring Windows auto-start & shortcuts…", "[5/6] Registering background task & shortcuts…");
+        if (autoStart)
+        {
+            string autoPs1 = Path.Combine(installDir, "scripts", "install_autostart.ps1");
+            if (File.Exists(autoPs1))
+            {
+                RunHidden("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + autoPs1 + "\"", installDir);
+            }
+        }
+
+        string launcherExe = Path.Combine(installDir, "bin", "WattPulse.exe");
+        string iconFile = Path.Combine(installDir, "assets", "wattpulse.ico");
+        string iconLoc = File.Exists(iconFile) ? iconFile : (launcherExe + ",0");
+
+        // Clean up any stale per-user Desktop duplicate and legacy Start Menu subfolder
+        try
+        {
+            string staleDesk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WattPulse.lnk");
+            if (File.Exists(staleDesk)) File.Delete(staleDesk);
+            string legacyProgDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "WattPulse");
+            if (Directory.Exists(legacyProgDir)) Directory.Delete(legacyProgDir, true);
+        }
+        catch { }
+
+        if (desktopShortcut)
+        {
+            string pubDeskLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "WattPulse.lnk");
+            CreateShortcut(pubDeskLnk, launcherExe, installDir, null, iconLoc, "WattPulse PC Power Monitor");
+        }
+        if (startMenuShortcut)
+        {
+            string topStartLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "WattPulse.lnk");
+            CreateShortcut(topStartLnk, launcherExe, installDir, null, iconLoc, "WattPulse PC Power Monitor");
+        }
+
+        report(95, "Registering WattPulse (Publisher: RishCosine)…", "[6/6] Writing Windows Installed Apps & App Paths entries…");
+        using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WattPulse"))
+        {
+            key.SetValue("DisplayName", "WattPulse");
+            key.SetValue("Publisher", "RishCosine");
+            key.SetValue("DisplayVersion", "1.1.1");
+            key.SetValue("InstallLocation", installDir);
+            key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+            key.SetValue("DisplayIcon", iconLoc);
+            key.SetValue("UninstallString", "\"" + selfDest + "\" --uninstall");
+            key.SetValue("QuietUninstallString", "\"" + selfDest + "\" --uninstall");
+            key.SetValue("URLInfoAbout", "https://github.com/RishCosine/WattPulse");
+            key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            key.SetValue("EstimatedSize", 2048, RegistryValueKind.DWord);
+        }
+
+        using (RegistryKey apKey = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WattPulse.exe"))
+        {
+            apKey.SetValue("", launcherExe);
+            apKey.SetValue("Path", Path.Combine(installDir, "bin"));
+        }
+
+        RefreshShell();
+        report(100, "Done!", "Installation finished successfully.");
+    }
 }
 
 class InstallForm : Form
@@ -202,7 +331,7 @@ class InstallForm : Form
         header.Controls.Add(title);
 
         Label sub = new Label();
-        sub.Text = "Version 1.1.0  •  Publisher: RishCosine";
+        sub.Text = "Version 1.1.1  •  Publisher: RishCosine";
         sub.Font = new Font("Segoe UI", 8.8f);
         sub.ForeColor = SetupTheme.Muted;
         sub.Location = new Point(70, 38);
@@ -436,98 +565,7 @@ class InstallForm : Form
         {
             try
             {
-                UpdateProgress(10, "Stopping any running WattPulse background tasks…", "[1/6] Stopping previous tracker instances…");
-                SetupTheme.StopExistingWattPulse();
-
-                UpdateProgress(22, "Checking Python & LibreHardwareMonitor dependencies…", "[2/6] Verifying Python & sensor driver…");
-                if (!SetupTheme.HasPython())
-                {
-                    UpdateProgress(26, "Installing Python 3.13 via winget…", "      Installing Python 3.13 silently via winget…");
-                    SetupTheme.RunHidden("winget", "install --id Python.Python.3.13 --exact --accept-package-agreements --accept-source-agreements --silent", null);
-                    SetupTheme.RefreshProcessPath();
-                }
-                if (SetupTheme.FindLhmDll() == null)
-                {
-                    UpdateProgress(35, "Installing LibreHardwareMonitor & PawnIO driver…", "      Installing LibreHardwareMonitor via winget…");
-                    SetupTheme.RunHidden("winget", "install --id LibreHardwareMonitor.LibreHardwareMonitor --exact --accept-package-agreements --accept-source-agreements --silent", null);
-                }
-
-                UpdateProgress(50, "Extracting WattPulse application files…", "[3/6] Extracting files to " + installDir);
-                Directory.CreateDirectory(installDir);
-                Assembly asm = Assembly.GetExecutingAssembly();
-                using (Stream resStream = asm.GetManifestResourceStream("WattPulse.payload.zip"))
-                {
-                    if (resStream == null) throw new Exception("Embedded payload resource 'WattPulse.payload.zip' is missing.");
-                    using (ZipArchive archive = new ZipArchive(resStream, ZipArchiveMode.Read))
-                    {
-                        foreach (ZipArchiveEntry entry in archive.Entries)
-                        {
-                            string destPath = Path.GetFullPath(Path.Combine(installDir, entry.FullName));
-                            if (!destPath.StartsWith(Path.GetFullPath(installDir), StringComparison.OrdinalIgnoreCase)) continue;
-                            if (string.IsNullOrEmpty(entry.Name))
-                            {
-                                Directory.CreateDirectory(destPath);
-                            }
-                            else
-                            {
-                                Directory.CreateDirectory(Path.GetDirectoryName(destPath));
-                                entry.ExtractToFile(destPath, true);
-                            }
-                        }
-                    }
-                }
-
-                string selfDest = Path.Combine(installDir, "WattPulse-Setup.exe");
-                if (!string.Equals(Path.GetFullPath(Application.ExecutablePath), Path.GetFullPath(selfDest), StringComparison.OrdinalIgnoreCase))
-                {
-                    File.Copy(Application.ExecutablePath, selfDest, true);
-                }
-
-                UpdateProgress(70, "Compiling native C# sensor helper…", "[4/6] Building native CpuSensorHelper.exe & WattPulse.exe…");
-                string buildPs1 = Path.Combine(installDir, "scripts", "build_helper.ps1");
-                if (File.Exists(buildPs1))
-                {
-                    SetupTheme.RunHidden("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + buildPs1 + "\"", installDir);
-                }
-
-                UpdateProgress(85, "Configuring Windows auto-start & shortcuts…", "[5/6] Registering background task & shortcuts…");
-                if (autoStart)
-                {
-                    string autoPs1 = Path.Combine(installDir, "scripts", "install_autostart.ps1");
-                    SetupTheme.RunHidden("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + autoPs1 + "\"", installDir);
-                }
-
-                string launcherExe = Path.Combine(installDir, "bin", "WattPulse.exe");
-                string iconFile = Path.Combine(installDir, "assets", "wattpulse.ico");
-                if (desktopShortcut)
-                {
-                    string deskLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WattPulse.lnk");
-                    SetupTheme.CreateShortcut(deskLnk, launcherExe, installDir, null, iconFile, "WattPulse PC Power Monitor");
-                }
-                if (startMenuShortcut)
-                {
-                    string progDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "WattPulse");
-                    SetupTheme.CreateShortcut(Path.Combine(progDir, "WattPulse.lnk"), launcherExe, installDir, null, iconFile, "WattPulse PC Power Monitor");
-                    SetupTheme.CreateShortcut(Path.Combine(progDir, "Uninstall WattPulse.lnk"), selfDest, installDir, "--uninstall", iconFile, "Uninstall WattPulse");
-                }
-
-                UpdateProgress(95, "Registering WattPulse (Publisher: RishCosine)…", "[6/6] Writing Windows Installed Apps registry entry…");
-                using (RegistryKey key = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WattPulse"))
-                {
-                    key.SetValue("DisplayName", "WattPulse");
-                    key.SetValue("Publisher", "RishCosine");
-                    key.SetValue("DisplayVersion", "1.1.0");
-                    key.SetValue("InstallLocation", installDir);
-                    key.SetValue("DisplayIcon", File.Exists(iconFile) ? iconFile : launcherExe);
-                    key.SetValue("UninstallString", "\"" + selfDest + "\" --uninstall");
-                    key.SetValue("QuietUninstallString", "\"" + selfDest + "\" --uninstall");
-                    key.SetValue("URLInfoAbout", "https://github.com/RishCosine/WattPulse");
-                    key.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                    key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                    key.SetValue("EstimatedSize", 2048, RegistryValueKind.DWord);
-                }
-
-                UpdateProgress(100, "Done!", "Installation finished successfully.");
+                SetupTheme.ExecuteInstall(installDir, desktopShortcut, startMenuShortcut, autoStart, UpdateProgress);
                 BeginInvoke((MethodInvoker)delegate
                 {
                     _lblDonePath.Text = "WattPulse has been installed to:\r\n" + installDir + "\r\n\r\nPublisher: RishCosine • Auto-save protected in %LOCALAPPDATA%\\WattPulse";
@@ -640,13 +678,21 @@ class UninstallForm : Form
                 SetupTheme.RunHidden("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"Unregister-ScheduledTask -TaskName 'PCWattageTracker' -Confirm:$false -ErrorAction SilentlyContinue\"", null);
 
                 BeginInvoke((MethodInvoker)delegate { _lblStatus.Text = "Removing shortcuts & registry entries…"; });
+                string pubDeskLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "WattPulse.lnk");
+                if (File.Exists(pubDeskLnk)) File.Delete(pubDeskLnk);
+
                 string deskLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WattPulse.lnk");
                 if (File.Exists(deskLnk)) File.Delete(deskLnk);
+
+                string topStartLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "WattPulse.lnk");
+                if (File.Exists(topStartLnk)) File.Delete(topStartLnk);
 
                 string progDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "WattPulse");
                 if (Directory.Exists(progDir)) Directory.Delete(progDir, true);
 
                 Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WattPulse", false);
+                Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WattPulse.exe", false);
+                SetupTheme.RefreshShell();
 
                 if (deleteData)
                 {
@@ -688,19 +734,52 @@ class UninstallForm : Form
 static class Program
 {
     [STAThread]
-    static void Main(string[] args)
+    static int Main(string[] args)
     {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
+        bool silent = false;
+        bool uninstall = false;
+        string targetDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WattPulse");
+
         foreach (string a in args)
         {
             if (string.Equals(a, "--uninstall", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(a, "/uninstall", StringComparison.OrdinalIgnoreCase))
             {
-                Application.Run(new UninstallForm());
-                return;
+                uninstall = true;
+            }
+            else if (string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "/S", StringComparison.OrdinalIgnoreCase))
+            {
+                silent = true;
+            }
+            else if (a.StartsWith("--dir=", StringComparison.OrdinalIgnoreCase))
+            {
+                string val = a.Substring(6).Trim().Trim('"');
+                if (!string.IsNullOrEmpty(val)) targetDir = val;
             }
         }
+
+        if (silent && !uninstall)
+        {
+            try
+            {
+                SetupTheme.ExecuteInstall(targetDir, true, true, true, null);
+                return 0;
+            }
+            catch
+            {
+                return 1;
+            }
+        }
+
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        if (uninstall)
+        {
+            Application.Run(new UninstallForm());
+            return 0;
+        }
         Application.Run(new InstallForm());
+        return 0;
     }
 }
