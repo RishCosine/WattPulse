@@ -843,38 +843,39 @@
             <div class="section-header">
               <div>
                 <h2>Historical Top Consumers</h2>
-                <div class="card-sub">Cumulative energy and cost recorded in SQLite hourly rollups</div>
+                <div class="card-sub">Click any app below (or pick from the menu) to inspect its wattage &amp; electricity cost</div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <select id="histAppSelect" title="Inspect specific app" style="max-width:200px;"></select>
                 <div class="seg-group" id="appPeriodGroup">
                   <button class="seg-btn active" data-period="today">Today</button>
                   <button class="seg-btn" data-period="7d">7 Days</button>
                   <button class="seg-btn" data-period="month">This Month</button>
                   <button class="seg-btn" data-period="all">All Time</button>
                 </div>
-                <a class="btn" id="exportAppsBtn" href="/api/export-apps.csv?period=today">⬇ Export Apps CSV</a>
+                <a class="btn" id="exportAppsBtn" href="/api/export-apps.csv?period=today">⬇ Export CSV</a>
               </div>
             </div>
             <div class="grid" id="histSummaryGrid" style="margin-bottom:14px;">
               <div class="card" style="background:var(--bg);">
-                <div class="card-label">Total Electricity Cost</div>
-                <div class="card-value" style="color:var(--green)" id="histTotalCost">--</div>
-                <div class="card-sub" id="histRateSub">--</div>
+                <div class="card-label" id="histAppCostLbl">Selected App • Electricity Cost</div>
+                <div class="card-value" style="color:var(--green)" id="histAppCost">--</div>
+                <div class="card-sub" id="histAppCostSub">--</div>
               </div>
               <div class="card" style="background:var(--bg);">
-                <div class="card-label">Total Energy / Watt-Hours</div>
-                <div class="card-value" style="color:var(--accent)" id="histTotalWh">-- Wh</div>
-                <div class="card-sub" id="histTotalKwhSub">-- kWh across -- apps</div>
+                <div class="card-label" id="histAppWhLbl">Total Wattage Used</div>
+                <div class="card-value" style="color:var(--accent)" id="histAppWh">-- Wh</div>
+                <div class="card-sub" id="histAppWhSub">-- kWh • --% share</div>
               </div>
               <div class="card" style="background:var(--bg);">
-                <div class="card-label">Combined Avg Wattage</div>
-                <div class="card-value" id="histAvgW">-- W</div>
-                <div class="card-sub" id="histAvgSub">CPU -- W • GPU -- W</div>
+                <div class="card-label">Avg Power Draw</div>
+                <div class="card-value" id="histAppAvgW">-- W</div>
+                <div class="card-sub" id="histAppAvgSub">CPU -- W • GPU -- W</div>
               </div>
               <div class="card" style="background:var(--bg);">
-                <div class="card-label">Highest Peak Wattage</div>
-                <div class="card-value" style="color:var(--amber)" id="histPeakW">-- W</div>
-                <div class="card-sub" id="histPeakApp">--</div>
+                <div class="card-label">Peak &amp; Active Time</div>
+                <div class="card-value" style="color:var(--amber)" id="histAppPeakW">-- W</div>
+                <div class="card-sub" id="histAppPeakSub">-- h • Last active --</div>
               </div>
             </div>
             <div style="overflow-x:auto;">
@@ -882,22 +883,17 @@
                 <thead>
                   <tr>
                     <th>Application</th>
-                    <th>Category</th>
-                    <th>Last Active</th>
-                    <th class="num">Active Time</th>
-                    <th class="num">Avg CPU</th>
-                    <th class="num">Avg GPU</th>
-                    <th class="num">Avg Wall</th>
-                    <th class="num">Peak</th>
+                    <th class="num">Active</th>
+                    <th class="num">CPU / GPU</th>
+                    <th class="num">Avg / Peak</th>
                     <th class="num">Share</th>
-                    <th class="num">Wattage Used</th>
+                    <th class="num">Total Wattage</th>
                     <th class="num">Electricity Cost</th>
                   </tr>
                 </thead>
                 <tbody id="histAppsBody">
-                  <tr><td colspan="11" style="color:var(--muted)">Collecting hourly rollups...</td></tr>
+                  <tr><td colspan="7" style="color:var(--muted)">Collecting hourly rollups...</td></tr>
                 </tbody>
-                <tfoot id="histAppsFoot"></tfoot>
               </table>
             </div>
           </div>
@@ -1137,6 +1133,10 @@
     let rangeHours = 1;
     let fitToData = false;
     let selectedMonth = "";
+    let selectedHistApp = "";
+    let histAppsCache = [];
+    let histCurrencyCache = "RM";
+    let histRateCache = 0.4443;
     let appPeriod = "today";
     let appCategory = "";
     let presetsCatalog = [];
@@ -2063,6 +2063,110 @@
       return `${cur} ${num.toFixed(2)}`;
     }
 
+    function renderHistAppCards(app, cur, effRate) {
+      if (!app) {
+        document.getElementById("histAppCostLbl").textContent = "Selected App • Electricity Cost";
+        document.getElementById("histAppCost").textContent = "--";
+        document.getElementById("histAppCostSub").textContent = "No app data";
+        document.getElementById("histAppWhLbl").textContent = "Total Wattage Used";
+        document.getElementById("histAppWh").textContent = "-- Wh";
+        document.getElementById("histAppWhSub").textContent = "-- kWh";
+        document.getElementById("histAppAvgW").textContent = "-- W";
+        document.getElementById("histAppAvgSub").textContent = "CPU -- W • GPU -- W";
+        document.getElementById("histAppPeakW").textContent = "-- W";
+        document.getElementById("histAppPeakSub").textContent = "-- h • Last active --";
+        return;
+      }
+      const wh = Number(app.wall_wh ?? (app.wall_kwh * 1000));
+      const costVal = Number(app.cost_exact ?? app.cost ?? 0);
+      const costPerHr = (app.avg_wall_w / 1000.0) * effRate;
+
+      document.getElementById("histAppCostLbl").textContent = `${app.app_name} • Electricity Cost`;
+      document.getElementById("histAppCost").textContent = fmtMoneyPrecise(cur, costVal);
+      document.getElementById("histAppCostSub").textContent = `Est. ${fmtMoneyPrecise(cur, costPerHr)}/hr while active`;
+
+      document.getElementById("histAppWhLbl").textContent = `${app.app_name} • Wattage Used`;
+      document.getElementById("histAppWh").textContent = `${wh.toFixed(1)} Wh`;
+      document.getElementById("histAppWhSub").textContent = `${Number(app.wall_kwh || 0).toFixed(4)} kWh • ${app.share_pct.toFixed(1)}% share`;
+
+      document.getElementById("histAppAvgW").textContent = `${app.avg_wall_w.toFixed(1)} W`;
+      document.getElementById("histAppAvgSub").textContent = `CPU ${Number(app.avg_cpu_w || 0).toFixed(1)} W • GPU ${Number(app.avg_gpu_w || 0).toFixed(1)} W`;
+
+      document.getElementById("histAppPeakW").textContent = `${app.peak_w.toFixed(1)} W`;
+      document.getElementById("histAppPeakSub").textContent = `${app.tracked_hours.toFixed(2)} h • Last: ${fmtLastSeen(app.last_seen_epoch, app.last_seen_ts)}`;
+    }
+
+    function renderHistoricalAppsTable() {
+      const cur = histCurrencyCache;
+      const effRate = histRateCache;
+      const q = (document.getElementById("appSearch").value || "").trim().toLowerCase();
+      let hist = histAppsCache;
+      if (q) hist = hist.filter(a => a.app_name.toLowerCase().includes(q) || a.category.toLowerCase().includes(q));
+
+      const selEl = document.getElementById("histAppSelect");
+      if (selEl) {
+        const names = hist.map(a => a.app_name);
+        if (!selectedHistApp || !names.includes(selectedHistApp)) {
+          selectedHistApp = names[0] || "";
+        }
+        selEl.innerHTML = "";
+        hist.forEach(a => selEl.add(new Option(`${a.app_name} (${fmtMoneyPrecise(cur, a.cost_exact ?? a.cost)})`, a.app_name)));
+        selEl.value = selectedHistApp;
+      }
+
+      const activeApp = hist.find(a => a.app_name === selectedHistApp) || hist[0] || null;
+      renderHistAppCards(activeApp, cur, effRate);
+
+      const histBody = document.getElementById("histAppsBody");
+      if (!hist.length) {
+        histBody.innerHTML = `<tr><td colspan="7" style="color:var(--muted)">No historical app data for this filter yet.</td></tr>`;
+        return;
+      }
+
+      histBody.innerHTML = hist.map(a => {
+        const wh = Number(a.wall_wh ?? (a.wall_kwh * 1000));
+        const costVal = Number(a.cost_exact ?? a.cost ?? 0);
+        const isSel = a.app_name === selectedHistApp;
+        const safeApp = a.app_name.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+        return `
+          <tr class="hist-app-row" data-app="${safeApp}" style="cursor:pointer;${isSel ? "background:var(--accent-soft);" : ""}">
+            <td>
+              <div style="display:flex;align-items:center;gap:7px;">
+                <strong>${a.app_name}</strong>
+                <span class="cat-badge cat-${a.category}">${a.category}</span>
+              </div>
+              <div style="color:var(--muted);font-size:0.71rem">Last active: ${fmtLastSeen(a.last_seen_epoch, a.last_seen_ts)}</div>
+            </td>
+            <td class="num">${a.tracked_hours.toFixed(2)} h</td>
+            <td class="num">
+              <span style="color:var(--purple)">${Number(a.avg_cpu_w || 0).toFixed(1)}W</span>
+              <span style="color:var(--muted)"> / </span>
+              <span style="color:var(--amber)">${Number(a.avg_gpu_w || 0).toFixed(1)}W</span>
+            </td>
+            <td class="num">
+              <div>${a.avg_wall_w.toFixed(1)} W</div>
+              <div style="color:var(--muted);font-size:0.71rem">Peak ${a.peak_w.toFixed(1)} W</div>
+            </td>
+            <td class="num"><span class="share-bar-bg"><span class="share-bar-fill" style="width:${Math.min(100, a.share_pct)}%"></span></span>${a.share_pct.toFixed(1)}%</td>
+            <td class="num"><strong>${wh.toFixed(1)} Wh</strong><div style="color:var(--muted);font-size:0.71rem">${a.wall_kwh.toFixed(4)} kWh</div></td>
+            <td class="num" style="color:var(--green);font-weight:700">${fmtMoneyPrecise(cur, costVal)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    document.getElementById("histAppsBody").addEventListener("click", e => {
+      const row = e.target.closest("tr.hist-app-row");
+      if (!row) return;
+      selectedHistApp = row.dataset.app;
+      renderHistoricalAppsTable();
+    });
+
+    document.getElementById("histAppSelect").addEventListener("change", e => {
+      selectedHistApp = e.target.value;
+      renderHistoricalAppsTable();
+    });
+
     async function fetchApps() {
       const sortBy = document.getElementById("appSort").value;
       const params = new URLSearchParams();
@@ -2072,80 +2176,12 @@
       try {
         const res = await fetch("/api/apps?" + params.toString());
         const data = await res.json();
-        const cur = data.currency || "RM";
-        const effRate = Number(data.effective_rate || 0);
+        histCurrencyCache = data.currency || "RM";
+        histRateCache = Number(data.effective_rate || 0);
         latestAppsCache = data.live || [];
-        renderLiveAppsTable(cur);
-
-        const q = (document.getElementById("appSearch").value || "").trim().toLowerCase();
-        let hist = data.historical || [];
-        if (q) hist = hist.filter(a => a.app_name.toLowerCase().includes(q) || a.category.toLowerCase().includes(q));
-
-        // Recompute totals dynamically from filtered rows
-        const totalKwh = hist.reduce((s, a) => s + Number(a.wall_kwh || 0), 0);
-        const totalCpuKwh = hist.reduce((s, a) => s + Number(a.cpu_kwh || 0), 0);
-        const totalGpuKwh = hist.reduce((s, a) => s + Number(a.gpu_kwh || 0), 0);
-        const totalWh = totalKwh * 1000.0;
-        const totalCost = hist.reduce((s, a) => s + Number(a.cost_exact ?? a.cost ?? 0), 0);
-        const maxHrs = hist.reduce((m, a) => Math.max(m, Number(a.tracked_hours || 0)), 0);
-        const combAvgW = maxHrs > 0 ? (totalWh / maxHrs) : 0;
-        const combCpuW = maxHrs > 0 ? ((totalCpuKwh * 1000.0) / maxHrs) : 0;
-        const combGpuW = maxHrs > 0 ? ((totalGpuKwh * 1000.0) / maxHrs) : 0;
-        let peakRow = null;
-        hist.forEach(a => { if (!peakRow || a.peak_w > peakRow.peak_w) peakRow = a; });
-
-        document.getElementById("histTotalCost").textContent = fmtMoneyPrecise(cur, totalCost);
-        document.getElementById("histRateSub").textContent = `Rate: ${cur} ${effRate.toFixed(4)} / kWh`;
-        document.getElementById("histTotalWh").textContent = `${totalWh.toFixed(1)} Wh`;
-        document.getElementById("histTotalKwhSub").textContent = `${totalKwh.toFixed(4)} kWh across ${hist.length} app(s)`;
-        document.getElementById("histAvgW").textContent = `${combAvgW.toFixed(1)} W`;
-        document.getElementById("histAvgSub").textContent = `CPU ${combCpuW.toFixed(1)} W • GPU ${combGpuW.toFixed(1)} W`;
-        document.getElementById("histPeakW").textContent = peakRow ? `${peakRow.peak_w.toFixed(1)} W` : "-- W";
-        document.getElementById("histPeakApp").textContent = peakRow ? `Peak by ${peakRow.app_name}` : "No data";
-
-        const histBody = document.getElementById("histAppsBody");
-        const histFoot = document.getElementById("histAppsFoot");
-        if (!hist.length) {
-          histBody.innerHTML = `<tr><td colspan="11" style="color:var(--muted)">No historical app data for this filter yet.</td></tr>`;
-          if (histFoot) histFoot.innerHTML = "";
-          return;
-        }
-        const totalShare = hist.reduce((s, a) => s + Number(a.share_pct || 0), 0);
-        histBody.innerHTML = hist.map(a => {
-          const wh = Number(a.wall_wh ?? (a.wall_kwh * 1000));
-          const costVal = Number(a.cost_exact ?? a.cost ?? 0);
-          return `
-            <tr>
-              <td><strong>${a.app_name}</strong></td>
-              <td><span class="cat-badge cat-${a.category}">${a.category}</span></td>
-              <td style="color:var(--muted)">${fmtLastSeen(a.last_seen_epoch, a.last_seen_ts)}</td>
-              <td class="num">${a.tracked_hours.toFixed(2)} h</td>
-              <td class="num" style="color:var(--purple)">${Number(a.avg_cpu_w || 0).toFixed(1)} W</td>
-              <td class="num" style="color:var(--amber)">${Number(a.avg_gpu_w || 0).toFixed(1)} W</td>
-              <td class="num">${a.avg_wall_w.toFixed(1)} W</td>
-              <td class="num">${a.peak_w.toFixed(1)} W</td>
-              <td class="num"><span class="share-bar-bg"><span class="share-bar-fill" style="width:${Math.min(100, a.share_pct)}%"></span></span>${a.share_pct.toFixed(1)}%</td>
-              <td class="num"><strong>${wh.toFixed(1)} Wh</strong> <div style="color:var(--muted);font-size:0.71rem">${a.wall_kwh.toFixed(4)} kWh</div></td>
-              <td class="num" style="color:var(--green);font-weight:600">${fmtMoneyPrecise(cur, costVal)}</td>
-            </tr>
-          `;
-        }).join("");
-
-        if (histFoot) {
-          histFoot.innerHTML = `
-            <tr style="background:var(--bg);font-weight:700;border-top:2px solid var(--border-strong);">
-              <td colspan="3">Total (${hist.length} app${hist.length === 1 ? "" : "s"})</td>
-              <td class="num">${maxHrs.toFixed(2)} h</td>
-              <td class="num" style="color:var(--purple)">${combCpuW.toFixed(1)} W</td>
-              <td class="num" style="color:var(--amber)">${combGpuW.toFixed(1)} W</td>
-              <td class="num">${combAvgW.toFixed(1)} W</td>
-              <td class="num">${peakRow ? peakRow.peak_w.toFixed(1) : "0.0"} W</td>
-              <td class="num">${Math.min(100, totalShare).toFixed(1)}%</td>
-              <td class="num" style="color:var(--accent)">${totalWh.toFixed(1)} Wh <div style="color:var(--muted);font-size:0.71rem;font-weight:400">${totalKwh.toFixed(4)} kWh</div></td>
-              <td class="num" style="color:var(--green)">${fmtMoneyPrecise(cur, totalCost)}</td>
-            </tr>
-          `;
-        }
+        renderLiveAppsTable(histCurrencyCache);
+        histAppsCache = data.historical || [];
+        renderHistoricalAppsTable();
       } catch (err) { console.error(err); }
     }
 
