@@ -20,6 +20,13 @@ Get-FileHash .\WattPulse-Windows-x64.zip -Algorithm SHA256
 
 Compare the output hash against the corresponding line in `SHA256SUMS.txt` on the official release page before running.
 
+## Local Dashboard Protection
+The dashboard runs only on your own computer at `http://127.0.0.1:8765` and is never exposed to your network. From v1.3.0 the tracker also:
+
+- answers only requests addressed to `127.0.0.1`, `localhost` or `[::1]` on its own port, which blocks DNS-rebinding pages from reading your data;
+- refuses changes (settings, import, restore, pause) unless they come from the dashboard itself, so other websites open in your browser cannot alter or wipe your history;
+- sends headers that stop the dashboard being framed by other sites and stop its data being cached.
+
 ## Reporting Vulnerabilities or Copyright Infringement
 - **Security Issues / Bugs:** Email [farishsyahmi2004@gmail.com](mailto:farishsyahmi2004@gmail.com) with `[WattPulse Security]` in the subject line.
 - **Unauthorized Redistribution / DMCA / Clones:** Email [farishsyahmi2004@gmail.com](mailto:farishsyahmi2004@gmail.com) with links or details of the unauthorized copy.
