@@ -171,6 +171,7 @@ def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
         cfg["ui"].setdefault("width", "default")
         cfg["ui"].setdefault("theme", "obsidian")
         cfg["ui"].setdefault("sidebar_collapsed", False)
+        cfg["ui"].setdefault("tariff_confirmed", False)
     cfg.setdefault("detail_mode_enabled", True)
     cfg.setdefault("raw_sample_retention_days", 90)
     return cfg
@@ -428,14 +429,35 @@ def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str,
 
     if "tariff" in body and isinstance(body["tariff"], dict):
         t = dict(updated.get("tariff", {}))
-        for k in (
-            "preset", "currency", "mode", "flat_rate", "peak_rate", "offpeak_rate",
-            "peak_start_hour", "peak_end_hour", "surcharge_per_kwh", "tax_pct",
-            "fixed_monthly_charge", "household_baseline_kwh", "tiered_blocks",
-        ):
-            if k in body["tariff"]:
-                t[k] = body["tariff"][k]
+        src = body["tariff"]
+        for k in ("flat_rate", "peak_rate", "offpeak_rate", "surcharge_per_kwh", "fixed_monthly_charge", "household_baseline_kwh"):
+            if k in src and src[k] not in (None, ""):
+                t[k] = max(0.0, float(src[k]))
+        if "tax_pct" in src and src["tax_pct"] not in (None, ""):
+            t["tax_pct"] = max(0.0, min(100.0, float(src["tax_pct"])))
+        for k in ("peak_start_hour", "peak_end_hour"):
+            if k in src and src[k] not in (None, ""):
+                t[k] = int(float(src[k])) % 24
+        if "preset" in src:
+            t["preset"] = str(src["preset"])[:64]
+        if "currency" in src:
+            t["currency"] = str(src["currency"]).strip()[:8] or "RM"
+        if "mode" in src:
+            mode = str(src["mode"]).lower()
+            if mode not in ("flat", "tou", "tiered"):
+                raise ValueError(f"Unknown tariff mode: {mode}")
+            t["mode"] = mode
+        if "tiered_blocks" in src:
+            blocks = []
+            for b in src["tiered_blocks"] or []:
+                if not isinstance(b, (list, tuple)) or len(b) != 2:
+                    raise ValueError("Each tier must be [size_kWh or null, rate].")
+                size = None if b[0] in (None, "") else max(0.0, float(b[0]))
+                blocks.append([size, max(0.0, float(b[1]))])
+            t["tiered_blocks"] = blocks
         updated["tariff"] = t
+        # Saving any tariff means the user has looked at it; stop showing the first-run prompt.
+        updated["ui"] = {**updated.get("ui", {}), "tariff_confirmed": True}
 
     if "budget" in body and isinstance(body["budget"], dict):
         b = dict(updated.get("budget", {}))
@@ -451,10 +473,13 @@ def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str,
             u["scale"] = max(75, min(140, int(body["ui"]["scale"])))
         if "width" in body["ui"] and body["ui"]["width"] in ("compact", "default", "wide", "full"):
             u["width"] = body["ui"]["width"]
-        if "theme" in body["ui"] and body["ui"]["theme"] in ("obsidian", "midnight", "light", "system"):
+        if "theme" in body["ui"] and body["ui"]["theme"] in ("obsidian", "midnight", "light", "system", "glass"):
             u["theme"] = body["ui"]["theme"]
         if "sidebar_collapsed" in body["ui"]:
             u["sidebar_collapsed"] = bool(body["ui"]["sidebar_collapsed"])
+        if body["ui"].get("tariff_confirmed") is True:
+            # One-way: the UI resends its whole view state, which may hold a stale false.
+            u["tariff_confirmed"] = True
         updated["ui"] = u
 
     return updated
@@ -486,6 +511,45 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
     class DashboardHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
+
+        def end_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if self.path.startswith("/api/"):
+                self.send_header("Cache-Control", "no-store")
+            else:
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                )
+            super().end_headers()
+
+        def _allowed_hosts(self) -> set:
+            port = self.server.server_address[1]
+            return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+
+        def _request_allowed(self, write: bool) -> bool:
+            """Only answer the dashboard itself.
+
+            The Host check stops DNS-rebinding pages from reading local data. For writes, a
+            cross-site Origin is refused and a custom header is required: browsers cannot add
+            it to a cross-site request without a CORS preflight, which this server never grants.
+            """
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in self._allowed_hosts():
+                self.send_error(HTTPStatus.FORBIDDEN, "Host not allowed")
+                return False
+            if write:
+                origin = (self.headers.get("Origin") or "").strip().lower()
+                if origin and origin not in {f"http://{h}" for h in self._allowed_hosts()}:
+                    self.send_error(HTTPStatus.FORBIDDEN, "Cross-site request refused")
+                    return False
+                if self.headers.get("X-WattPulse") != "1":
+                    self.send_error(HTTPStatus.FORBIDDEN, "Missing X-WattPulse header")
+                    return False
+            return True
 
         def _send_json(self, data: Dict[str, Any], status: int = HTTPStatus.OK) -> None:
             body = json.dumps(data).encode("utf-8")
@@ -520,6 +584,16 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
             return self.rfile.read(length)
 
         def do_GET(self) -> None:
+            if not self._request_allowed(write=False):
+                return
+            try:
+                self._handle_get()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+        def _handle_get(self) -> None:
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
 
@@ -637,6 +711,8 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
         def do_POST(self) -> None:
+            if not self._request_allowed(write=True):
+                return
             RESPONSE_CACHE.clear()
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)

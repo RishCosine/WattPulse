@@ -2,7 +2,7 @@
   "poll_interval_seconds": 10,
   "dashboard_host": "127.0.0.1",
   "dashboard_port": 8765,
-  "lhm_dll_path": "C:\\Users\\User\\AppData\\Local\\Microsoft\\WinGet\\Packages\\LibreHardwareMonitor.LibreHardwareMonitor_Microsoft.Winget.Source_8wekyb3d8bbwe\\LibreHardwareMonitorLib.dll",
+  "lhm_dll_path": "",
   "detail_mode_enabled": true,
   "raw_sample_retention_days": 90,
   "hardware": {

@@ -375,6 +375,10 @@
     .result { margin-top: 12px; color: var(--dim); }
     .result b { color: var(--signal-text); }
 
+    .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px;
+      margin-bottom: 14px; padding: 11px 14px; border: 1px solid rgba(255, 184, 0, 0.45); background: var(--signal-soft); }
+    .notice[hidden] { display: none; }
+    html[data-theme="glass"] .notice { border-radius: 18px; }
     .banner { display: none; margin-bottom: 14px; padding: 9px 12px; border: 1px solid var(--crit); background: var(--crit-soft); color: var(--text); }
     .banner.show { display: block; }
 
@@ -433,6 +437,185 @@
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+
+    /* ===========================================================================
+       Glass theme, after Apple's Liquid Glass (HIG > Materials):
+       - Glass is a floating layer for navigation and controls only: top bar, sidebar,
+         menus, dialogs, buttons, segmented controls, the live pill.
+       - Content sits on calmer "standard material" panels so numbers stay legible.
+       - Content scrolls underneath the glass top bar, so the material has something to show.
+       - Follows Windows light/dark. Falls back to opaque surfaces when the system asks for
+         reduced transparency or more contrast.
+       Cost: backdrop-filter only on the bar, sidebar and whatever menu/dialog is open. The
+       ambient backdrop is static gradients painted once; no animation loops.
+       =========================================================================== */
+    html[data-theme="glass"] {
+      color-scheme: dark;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+      --bg: #070a12;
+      --panel: rgba(28, 32, 44, 0.52);
+      --raised: rgba(255, 255, 255, 0.08);
+      --hover: rgba(255, 255, 255, 0.09);
+      --line: rgba(255, 255, 255, 0.10);
+      --line-strong: rgba(255, 255, 255, 0.18);
+      --text: #f5f5f7;
+      --dim: rgba(235, 235, 245, 0.66);
+      --faint: rgba(235, 235, 245, 0.42);
+      --signal: #ff9f0a;
+      --signal-text: #ffb340;
+      --signal-ink: #1d1200;
+      --signal-soft: rgba(255, 159, 10, 0.16);
+      --crit: #ff453a;
+      --crit-text: #ff6961;
+      --crit-soft: rgba(255, 69, 58, 0.16);
+      --series-cpu: #64d2ff;
+      --series-gpu: #bf5af2;
+      --grid: rgba(255, 255, 255, 0.07);
+      --selection: rgba(255, 159, 10, 0.32);
+      /* glass material */
+      --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.05));
+      --glass-tint: rgba(22, 26, 38, 0.42);
+      --glass-edge: rgba(255, 255, 255, 0.22);
+      --glass-spec: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(255, 255, 255, 0.05), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+      --glass-drop: 0 10px 34px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.3);
+      --glass-blur: blur(22px) saturate(185%);
+      --menu-solid: rgba(30, 34, 46, 0.94);
+      --glass-rim: rgba(255, 255, 255, 0.30);
+      --ambient:
+        radial-gradient(60vw 55vh at 8% 4%, rgba(255, 149, 0, 0.30), transparent 62%),
+        radial-gradient(55vw 60vh at 96% 18%, rgba(94, 92, 230, 0.34), transparent 64%),
+        radial-gradient(70vw 60vh at 70% 104%, rgba(48, 176, 199, 0.26), transparent 62%),
+        radial-gradient(50vw 50vh at 22% 92%, rgba(191, 90, 242, 0.20), transparent 60%),
+        linear-gradient(160deg, #0b1020, #070a12 55%, #0a0d16);
+    }
+    @media (prefers-color-scheme: light) {
+      html[data-theme="glass"] {
+        color-scheme: light;
+        --bg: #eef1f7;
+        --panel: rgba(255, 255, 255, 0.56);
+        --raised: rgba(0, 0, 0, 0.05);
+        --hover: rgba(0, 0, 0, 0.05);
+        --line: rgba(0, 0, 0, 0.08);
+        --line-strong: rgba(0, 0, 0, 0.15);
+        --text: #1d1d1f;
+        --dim: rgba(60, 60, 67, 0.78);
+        --faint: rgba(60, 60, 67, 0.55);
+        --signal: #ff9500;
+        --signal-text: #b25000;
+        --signal-ink: #1d1200;
+        --signal-soft: rgba(255, 149, 0, 0.14);
+        --crit: #ff3b30;
+        --crit-text: #c4251b;
+        --crit-soft: rgba(255, 59, 48, 0.10);
+        --series-cpu: #0071a4;
+        --series-gpu: #8944ab;
+        --grid: rgba(0, 0, 0, 0.07);
+        --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.42));
+        --glass-tint: rgba(255, 255, 255, 0.30);
+        --menu-solid: rgba(248, 249, 252, 0.95);
+        --glass-rim: rgba(255, 255, 255, 0.9);
+        --glass-edge: rgba(255, 255, 255, 0.85);
+        --glass-spec: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(0, 0, 0, 0.04), inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+        --glass-drop: 0 10px 30px rgba(30, 40, 80, 0.14), 0 1px 3px rgba(30, 40, 80, 0.10);
+        --ambient:
+          radial-gradient(60vw 55vh at 8% 4%, rgba(255, 179, 64, 0.42), transparent 62%),
+          radial-gradient(55vw 60vh at 96% 16%, rgba(120, 140, 255, 0.40), transparent 64%),
+          radial-gradient(70vw 60vh at 70% 104%, rgba(80, 210, 220, 0.34), transparent 62%),
+          radial-gradient(50vw 50vh at 20% 94%, rgba(220, 150, 255, 0.30), transparent 60%),
+          linear-gradient(160deg, #f6f7fb, #e9edf5 55%, #eef0f6);
+      }
+    }
+
+    html[data-theme="glass"] body { background-color: var(--bg); background-image: var(--ambient); letter-spacing: -0.003em; }
+    html[data-theme="glass"] ::-webkit-scrollbar-thumb { border-radius: 10px; border-color: transparent; background-clip: padding-box; }
+
+    /* --- the glass material: navigation and controls only --- */
+    html[data-theme="glass"] :is(.topbar, .sidebar, .menu-pop, dialog, .toast, .chart-tip) {
+      background: var(--glass-fill), var(--glass-tint);
+      border: 1px solid var(--glass-edge);
+      box-shadow: var(--glass-spec), var(--glass-drop);
+      -webkit-backdrop-filter: var(--glass-blur);
+      backdrop-filter: var(--glass-blur);
+    }
+    /* The top bar floats over scrolling content. Curved inner light along the top and bottom
+       edges stands in for Apple's lensing; an SVG displacement filter would cancel the blur in Chromium. */
+    html[data-theme="glass"] .topbar {
+      position: fixed; top: 10px; left: 10px; right: 10px; height: 46px;
+      padding: 0 8px 0 10px; border-radius: 23px;
+      box-shadow: var(--glass-spec), inset 0 10px 14px -12px var(--glass-rim), inset 0 -10px 14px -13px var(--glass-rim), var(--glass-drop);
+    }
+    html[data-theme="glass"] .sidebar { box-shadow: var(--glass-spec), inset 10px 0 16px -14px var(--glass-rim), var(--glass-drop); }
+    html[data-theme="glass"] .main { padding-top: 80px; }
+    html[data-theme="glass"] .sidebar { margin: 66px 0 10px 10px; border-radius: 22px; padding: 12px 8px; }
+    /* Menus live inside the blurred top bar, which is their backdrop root, so they cannot blur the page.
+       Use the thicker "regular" material Apple recommends for text-heavy popovers instead. */
+    html[data-theme="glass"] .menu-pop { border-radius: 16px; padding: 6px; top: calc(100% + 10px); background: var(--glass-fill), var(--menu-solid); }
+    html[data-theme="glass"] .menu-pop .mi { border-radius: 9px; }
+    html[data-theme="glass"] .menu-sep { margin: 5px 6px; }
+    html[data-theme="glass"] dialog { border-radius: 26px; padding: 24px 26px; }
+    html[data-theme="glass"] dialog::backdrop { background: rgba(0, 0, 0, 0.32); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+    html[data-theme="glass"] .toast { border-radius: 999px; padding: 10px 18px; }
+    html[data-theme="glass"] .chart-tip { border-radius: 12px; }
+
+    /* Capsule controls with a specular top edge. */
+    html[data-theme="glass"] :is(.btn, .live, .seg, .menu > button, .icon-btn, .nav button) { border-radius: 999px; }
+    html[data-theme="glass"] .nav button { border-radius: 12px; }
+    html[data-theme="glass"] .btn {
+      background: var(--glass-fill); border-color: var(--glass-edge);
+      box-shadow: var(--glass-spec), 0 1px 2px rgba(0, 0, 0, 0.12);
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s cubic-bezier(.3,1.4,.5,1);
+    }
+    html[data-theme="glass"] .btn:hover { background: var(--glass-fill), var(--hover); }
+    html[data-theme="glass"] .btn:active { transform: scale(0.97); }
+    html[data-theme="glass"] .btn.quiet { background: transparent; border-color: transparent; box-shadow: none; }
+    html[data-theme="glass"] .btn.quiet:hover { background: var(--hover); }
+    html[data-theme="glass"] .btn.primary {
+      background: linear-gradient(180deg, #ffb340, #ff9500); border-color: rgba(255, 220, 150, 0.7); color: var(--signal-ink);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 4px 14px rgba(255, 149, 0, 0.35);
+    }
+    html[data-theme="glass"] .btn.primary:hover { background: linear-gradient(180deg, #ffc061, #ffa21f); }
+    html[data-theme="glass"] .live { background: var(--glass-fill); border-color: var(--glass-edge); box-shadow: var(--glass-spec); height: 30px; padding: 0 12px; }
+    html[data-theme="glass"] .live-dot { border-radius: 50%; box-shadow: 0 0 10px var(--signal); }
+    html[data-theme="glass"] .seg { padding: 2px; gap: 2px; background: var(--raised); border-color: var(--line); }
+    html[data-theme="glass"] .seg button { border-right: 0; border-radius: 999px; height: 26px; padding: 0 12px; transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease; }
+    html[data-theme="glass"] .seg button[aria-pressed="true"] { background: var(--glass-fill), var(--signal); color: var(--signal-ink); box-shadow: var(--glass-spec), 0 2px 8px rgba(0, 0, 0, 0.18); }
+    html[data-theme="glass"] .nav button[aria-current="page"] { background: var(--glass-fill), var(--signal-soft); border-color: var(--glass-edge); box-shadow: var(--glass-spec); }
+    html[data-theme="glass"] .brand-mark { border-radius: 8px; background: linear-gradient(180deg, #ffb340, #ff9500); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+    html[data-theme="glass"] :is(input[type="text"], input[type="number"], input[type="date"], input[type="search"], select) {
+      border-radius: 10px; background: var(--raised); border-color: var(--line);
+    }
+    html[data-theme="glass"] :is(input, select):focus-visible { box-shadow: 0 0 0 3px var(--signal-soft); }
+    html[data-theme="glass"] select option { background: var(--bg); }
+
+    /* --- content layer: standard material, no blur needed over a static backdrop --- */
+    html[data-theme="glass"] .block { border-top: 0; padding: 18px 20px 20px; margin-bottom: 14px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line); }
+    html[data-theme="glass"] .block:first-child { padding-top: 18px; }
+    html[data-theme="glass"] .figures { border-radius: 16px; border-color: var(--line); background: var(--raised); overflow: hidden; }
+    html[data-theme="glass"] .chart { border-radius: 16px; border-color: var(--line); background: var(--raised); overflow: hidden; }
+    html[data-theme="glass"] .scale-track { border-radius: 11px; overflow: hidden; background: var(--raised); border-color: var(--line); }
+    html[data-theme="glass"] .bar, html[data-theme="glass"] .share { border-radius: 4px; }
+    html[data-theme="glass"] .bar > span { border-radius: 4px; }
+    html[data-theme="glass"] :is(.tag, .cat) { border-radius: 999px; }
+    html[data-theme="glass"] .panel, html[data-theme="glass"] .banner { border-radius: 14px; }
+    html[data-theme="glass"] .qr { border-radius: 12px; }
+    html[data-theme="glass"] .swatch { border-radius: 3px; }
+    html[data-theme="glass"] table.data thead th { background: transparent; }
+    html[data-theme="glass"] table.data tbody tr:hover { background: var(--hover); }
+    html[data-theme="glass"] .readout-value { font-weight: 600; letter-spacing: -0.035em; font-size: 4.4rem; }
+    html[data-theme="glass"] .figure dd { font-weight: 600; }
+    html[data-theme="glass"] :is(h1, h2) { font-weight: 600; font-size: 1rem; }
+
+    @media (max-width: 860px) {
+      html[data-theme="glass"] .sidebar { margin-bottom: 8px; }
+    }
+    /* Accessibility: the system wants solid surfaces. */
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      html[data-theme="glass"] { --panel: #1a1d27; --glass-tint: #1c202b; --glass-fill: linear-gradient(#1c202b, #1c202b); --ambient: linear-gradient(#0b0e16, #0b0e16); }
+      html[data-theme="glass"] :is(.topbar, .sidebar, .menu-pop, dialog, .toast, .chart-tip) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+    }
+    @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: light), (prefers-contrast: more) and (prefers-color-scheme: light) {
+      html[data-theme="glass"] { --panel: #ffffff; --glass-tint: #f7f8fb; --glass-fill: linear-gradient(#f7f8fb, #f7f8fb); --ambient: linear-gradient(#eef1f7, #eef1f7); }
     }
   </style>
 </head>
@@ -502,6 +685,7 @@
           <button type="button" class="mi" data-action="theme:obsidian"><span><span class="tick" id="chk-theme-obsidian"></span>Dark</span></button>
           <button type="button" class="mi" data-action="theme:light"><span><span class="tick" id="chk-theme-light"></span>Light</span></button>
           <button type="button" class="mi" data-action="theme:system"><span><span class="tick" id="chk-theme-system"></span>Match Windows</span></button>
+          <button type="button" class="mi" data-action="theme:glass"><span><span class="tick" id="chk-theme-glass"></span>Glass</span><span class="kbd">follows Windows</span></button>
           <div class="menu-sep" role="separator"></div>
           <button type="button" class="mi" data-action="sidebar"><span>Toggle Sidebar</span><span class="kbd">Ctrl+B</span></button>
           <button type="button" class="mi" data-action="fullscreen"><span>Toggle Full Screen</span><span class="kbd">F11</span></button>
@@ -576,6 +760,16 @@
 
         <!-- ==================== OVERVIEW ==================== -->
         <section id="view-overview" class="view active" aria-labelledby="h-overview">
+          <div id="regionPrompt" class="notice" role="region" aria-label="Electricity tariff setup" hidden>
+            <div>
+              <strong>Costs are calculated with <span id="regionName">the default</span> rates.</strong>
+              <div class="sub">Pick your country, or enter the rate from your own bill, so the money figures match what you pay.</div>
+            </div>
+            <div class="tools">
+              <button type="button" class="btn primary small" data-action="view:tariff">Choose my tariff</button>
+              <button type="button" class="btn quiet small" data-action="region-keep">These rates are right</button>
+            </div>
+          </div>
           <div class="block">
             <div class="meter">
               <div>
@@ -1018,6 +1212,9 @@
   const watts = v => `${num(v, 1)} W`;
 
   async function api(path, opts) {
+    if (opts && opts.method && opts.method !== "GET") {
+      opts = { ...opts, headers: { ...(opts.headers || {}), "X-WattPulse": "1" } };
+    }
     const res = await fetch(path, opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
@@ -1159,6 +1356,7 @@
     scale: v => { closeMenus(); applyUi({ scale: Number(v) }, true); },
     width: v => { closeMenus(); applyUi({ width: v }, true); },
     theme: v => { closeMenus(); applyUi({ theme: v }, true); },
+    "region-keep": () => { $("regionPrompt").hidden = true; applyUi({ tariff_confirmed: true }, true); },
     sidebar: () => { closeMenus(); S.userToggledSidebar = true; applyUi({ sidebar_collapsed: !S.ui.sidebar_collapsed }, true); },
     fullscreen: () => { closeMenus(); document.fullscreenElement ? document.exitFullscreen?.() : document.documentElement.requestFullscreen?.(); },
   };
@@ -1425,6 +1623,9 @@
 
   function renderStats(d) {
     const cur = S.currency;
+    const confirmed = !!(d.ui && d.ui.tariff_confirmed) || !!S.ui.tariff_confirmed;
+    $("regionPrompt").hidden = confirmed;
+    if (!confirmed) $("regionName").textContent = (d.tariff && d.tariff.name) || "the default";
     $("todayCost").textContent = money(cur, d.today.cost);
     $("todaySub").textContent = periodLine(d.today);
     $("monthCost").textContent = money(cur, d.this_month.cost);
