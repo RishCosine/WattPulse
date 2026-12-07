@@ -710,8 +710,19 @@
           <button type="button" class="mi" data-action="open:shortcutsModal"><span>Keyboard Shortcuts</span><span class="kbd">?</span></button>
           <button type="button" class="mi" data-action="open:guideModal"><span>Calibration &amp; Tariff Guide</span></button>
           <div class="menu-sep" role="separator"></div>
-          <button type="button" class="mi" data-action="open:aboutMeModal"><span>About the Developer &amp; Donate…</span></button>
-          <a class="mi" href="mailto:farishsyahmi2004@gmail.com?subject=WattPulse%20Feedback"><span>Send Feedback</span></a>
+          <a class="mi" href="mailto:farishsyahmi2004@gmail.com?subject=WattPulse%20Feedback%20%2F%20Improvement"><span>Send Improvement / Feedback</span></a>
+        </div>
+      </div>
+      <div class="menu">
+        <button type="button" aria-haspopup="true" aria-expanded="false">About Me</button>
+        <div class="menu-pop">
+          <button type="button" class="mi" data-action="open:aboutMeModal"><span>Developer Background &amp; Donate…</span></button>
+          <div class="menu-sep" role="separator"></div>
+          <a class="mi" href="mailto:farishsyahmi2004@gmail.com?subject=WattPulse%20Feedback%20%2F%20Improvement"><span>Email: farishsyahmi2004@gmail.com</span></a>
+          <button type="button" class="mi" data-copy="farishsyahmi2004@gmail.com" data-copy-msg="Email address copied"><span>Copy Email Address</span></button>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" class="mi" data-copy="162067762483" data-copy-msg="Maybank account number copied"><span>Donate (Maybank: 162067762483)</span></button>
+          <button type="button" class="mi" data-action="open:paypalQrModal"><span>Donate via PayPal (QR)…</span></button>
         </div>
       </div>
     </nav>
@@ -1371,7 +1382,7 @@
     if (cp) copyText(cp.dataset.copy, cp.dataset.copyMsg || "Copied");
     const nav = e.target.closest(".nav [data-view]");
     if (nav) switchView(nav.dataset.view);
-    if (e.target.closest("a.mi")) closeMenus();
+    if (e.target.closest("a.mi, .mi[data-copy]")) closeMenus();
   });
 
   document.addEventListener("keydown", e => {
