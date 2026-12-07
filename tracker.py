@@ -38,6 +38,7 @@ from db import (
     init_db,
     list_backups,
     migrate_legacy_data,
+    repair_duplicate_samples,
     restore_backup,
     validate_backup_path,
 )
@@ -764,6 +765,56 @@ def print_cli_report(
             )
 
 
+def _port_in_use(host: str, port: int) -> bool:
+    import socket
+
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return True
+    except OSError:
+        return False
+
+
+def run_repair_duplicates(dry_run: bool) -> int:
+    if not acquire_single_instance():
+        print("WattPulse is running. Close it (tray icon > Exit) and run this again.", flush=True)
+        return 2
+    config = load_config()
+    host = config.get("dashboard_host", "127.0.0.1")
+    port = int(config.get("dashboard_port", 8765))
+    if _port_in_use(host, port):
+        # Trackers older than v1.3.0 do not hold the instance lock, so also check the port.
+        print(
+            f"Something is still answering on {host}:{port}, probably an older WattPulse tracker. "
+            "Stop every pythonw.exe running tracker.py (or reboot) and run this again.",
+            flush=True,
+        )
+        return 2
+
+    ensure_db_healthy()
+    init_db()
+    poll = float(config.get("poll_interval_seconds", 10))
+    preview = repair_duplicate_samples(poll, dry_run=True)
+    print(f"Samples: {preview['samples_before']}  (poll interval {poll:g} s)")
+    print(f"  remove {preview['samples_deleted']} duplicate samples, trim {preview['samples_trimmed']} intervals")
+    print(f"  total energy {preview['kwh_before']:.3f} kWh -> {preview['kwh_after']:.3f} kWh")
+    for d in preview["days"]:
+        print(f"    {d['day']}: {d['kwh_before']:.3f} -> {d['kwh_after']:.3f} kWh")
+    if not preview["samples_deleted"] and not preview["samples_trimmed"]:
+        print("Nothing to repair.")
+        return 0
+    if dry_run:
+        print("Dry run: database not changed.")
+        return 0
+
+    backup = create_backup(prefix="pre-repair")
+    print(f"Backup saved: {backup}")
+    result = repair_duplicate_samples(poll, dry_run=False)
+    print(f"Done. Removed {result['samples_deleted']} samples, trimmed {result['samples_trimmed']}.")
+    print("To undo, restore the backup above from Data > Backups in the app.")
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="WattPulse — PC Wattage Tracker & Global Electricity Cost Calculator")
     sub = parser.add_subparsers(dest="command")
@@ -777,7 +828,21 @@ def main() -> None:
     rep_p.add_argument("--end", default="", help="End date (YYYY-MM-DD)")
     rep_p.add_argument("--details", action="store_true", help="Show per-app / game wattage breakdown")
 
+    fix_p = sub.add_parser(
+        "repair-duplicates",
+        help="One-time fix for energy counted more than once while several trackers ran (before v1.3.0)",
+    )
+    fix_p.add_argument("--dry-run", action="store_true", help="Show what would change without touching the database")
+
     args = parser.parse_args()
+
+    # Tariff names contain characters like "—" and "≤" that cp1252 consoles cannot print.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+    if args.command == "repair-duplicates":
+        sys.exit(run_repair_duplicates(dry_run=args.dry_run))
 
     if args.command != "report" and not acquire_single_instance():
         print(f"WattPulse tracker is already running for {DATA_DIR}; exiting.", flush=True)
