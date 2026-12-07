@@ -21,8 +21,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyProduct("WattPulse")]
 [assembly: AssemblyCompany("RishCosine")]
 [assembly: AssemblyCopyright("Copyright © 2026 RishCosine")]
-[assembly: AssemblyVersion("1.2.5.0")]
-[assembly: AssemblyFileVersion("1.2.5.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 static class NativeWin32
 {
@@ -100,6 +100,34 @@ class WattPulseMainForm : Form
         _loadingLabel.BringToFront();
 
         Shown += OnFormShown;
+        Resize += OnFormResize;
+    }
+
+    // While minimized the dashboard is invisible, so let WebView2 stop rendering and timers
+    // (TrySuspendAsync) and hand back memory (MemoryUsageTargetLevel.Low). Restoring resumes it.
+    private bool _suspended;
+    private async void OnFormResize(object sender, EventArgs e)
+    {
+        CoreWebView2 core = _webView != null ? _webView.CoreWebView2 : null;
+        if (core == null) return;
+        try
+        {
+            if (WindowState == FormWindowState.Minimized && !_suspended)
+            {
+                _suspended = true;
+                core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+                _webView.Visible = false;
+                await core.TrySuspendAsync();
+            }
+            else if (WindowState != FormWindowState.Minimized && _suspended)
+            {
+                _suspended = false;
+                _webView.Visible = true;
+                core.Resume();
+                core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+            }
+        }
+        catch { }
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -165,7 +193,14 @@ class WattPulseMainForm : Form
             // Start/verify backend concurrently while WebView2 runtime spins up
             Task backendTask = EnsureBackendRunningAsync();
 
-            CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir, null);
+            // Trim browser features a local dashboard never uses: background networking, component
+            // updates, sync, extensions, translate and SmartScreen lookups each cost RAM or wakeups.
+            // One renderer process is enough for a single local page.
+            CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(
+                "--disable-background-networking --disable-component-update --disable-sync " +
+                "--disable-extensions --disable-default-apps --no-first-run --renderer-process-limit=1 " +
+                "--disable-features=Translate,msSmartScreenProtection,OptimizationHints,MediaRouter,AutofillServerCommunication");
+            CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir, options);
             await _webView.EnsureCoreWebView2Async(env);
 
             CoreWebView2 core = _webView.CoreWebView2;
@@ -173,6 +208,9 @@ class WattPulseMainForm : Form
             core.Settings.AreDefaultContextMenusEnabled = true;
             core.Settings.AreBrowserAcceleratorKeysEnabled = true;
             core.Settings.AreDevToolsEnabled = true;
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            core.Settings.IsGeneralAutofillEnabled = false;
+            core.Settings.IsSwipeNavigationEnabled = false;
 
             core.NewWindowRequested += OnNewWindowRequested;
             core.NavigationStarting += OnNavigationStarting;
@@ -267,7 +305,7 @@ class WattPulseMainForm : Form
         {
             if (IsServerAlive()) return;
             StartTracker(_appDir);
-            for (int i = 0; i < 30; i++)
+            for (int i = 0; i < 50; i++)
             {
                 if (IsServerAlive()) break;
                 Thread.Sleep(200);
@@ -279,8 +317,12 @@ class WattPulseMainForm : Form
     {
         try
         {
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(BaseUrl + "/api/stats");
-            req.Timeout = 350;
+            // /api/ping does no database work. The old check hit /api/stats with a 350 ms timeout;
+            // on a busy PC that timed out, the launcher assumed the tracker was down and started
+            // another copy (5 were found running at once, each recording the same energy).
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(BaseUrl + "/api/ping");
+            req.Timeout = 2000;
+            req.Proxy = null;
             req.Method = "GET";
             using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
             {

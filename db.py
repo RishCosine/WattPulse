@@ -10,9 +10,15 @@ import sqlite3
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "WattPulse"
+# WATTPULSE_DATA_DIR lets a development copy run against its own database without touching the
+# installed app's history in %LOCALAPPDATA%\WattPulse.
+DATA_DIR = (
+    Path(os.environ["WATTPULSE_DATA_DIR"])
+    if os.environ.get("WATTPULSE_DATA_DIR")
+    else Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "WattPulse"
+)
 DB_PATH = DATA_DIR / "wattage.db"
 BACKUP_DIR = DATA_DIR / "backups"
 USER_CONFIG_PATH = DATA_DIR / "config.json"
@@ -1103,7 +1109,11 @@ def export_apps_csv(start_dt: Optional[datetime] = None, end_dt: Optional[dateti
 def get_db_stats(db_path: Path = DB_PATH) -> Dict[str, Any]:
     size_kb = round(db_path.stat().st_size / 1024.0, 1) if db_path.exists() else 0.0
     with get_connection(db_path) as conn:
-        cnt = conn.execute("SELECT COUNT(*) FROM samples").fetchone()[0]
+        # MAX(id) - MIN(id) reads two index pages instead of scanning every row like COUNT(*).
+        # Rows are only ever deleted from the old end (retention pruning), so the result is exact
+        # except after a merge import, where it is a close upper bound.
+        row = conn.execute("SELECT MIN(id), MAX(id) FROM samples").fetchone()
+    cnt = (row[1] - row[0] + 1) if row and row[0] is not None else 0
     return {"db_size_kb": size_kb, "sample_count": cnt}
 
 
@@ -1113,3 +1123,115 @@ def maintain_db(retention_days: int = 90, db_path: Path = DB_PATH) -> None:
         conn.execute("DELETE FROM samples WHERE epoch < ?", (cutoff,))
         conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
     maybe_create_daily_backup(db_path)
+
+
+def repair_duplicate_samples(
+    poll_interval_s: float,
+    dry_run: bool = False,
+    db_path: Path = DB_PATH,
+) -> Dict[str, Any]:
+    """Undo double counting left by several trackers writing to one database at once.
+
+    Before v1.3.0 more than one tracker could run at the same time. Each wrote a full
+    sample every poll, so the same wall energy was stored several times. This walks the
+    samples in time order, drops any sample closer than 60% of the poll interval to the
+    last one kept, and trims each kept sample's interval to the real gap since the one
+    before it. Per-app hourly totals are scaled by the same correction for their hour.
+    Normal single-tracker data is left as it is.
+    """
+    min_gap = max(1.0, 0.6 * float(poll_interval_s))
+    conn = sqlite3.connect(str(db_path), timeout=20)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT id, ts, epoch, interval_s, wall_w, wh FROM samples ORDER BY epoch, id"
+        ).fetchall()
+
+        delete_ids: List[int] = []
+        updates: List[Tuple[float, float, int]] = []
+        hour_old_wh: Dict[str, float] = {}
+        hour_new_wh: Dict[str, float] = {}
+        hour_old_s: Dict[str, float] = {}
+        hour_new_s: Dict[str, float] = {}
+        changed_hours: set = set()
+        day_old_wh: Dict[str, float] = {}
+        day_new_wh: Dict[str, float] = {}
+        prev_epoch: Optional[float] = None
+
+        for r in rows:
+            hour = str(r["ts"])[:13]
+            day = hour[:10]
+            old_wh = float(r["wh"] or 0.0)
+            old_s = float(r["interval_s"] or 0.0)
+            hour_old_wh[hour] = hour_old_wh.get(hour, 0.0) + old_wh
+            hour_old_s[hour] = hour_old_s.get(hour, 0.0) + old_s
+            day_old_wh[day] = day_old_wh.get(day, 0.0) + old_wh
+            epoch = float(r["epoch"])
+
+            if prev_epoch is not None and epoch - prev_epoch < min_gap:
+                delete_ids.append(int(r["id"]))
+                changed_hours.add(hour)
+                continue
+
+            new_s = old_s
+            if prev_epoch is not None:
+                gap = max(1.0, epoch - prev_epoch)
+                if gap < old_s * 0.9:
+                    new_s = gap
+            new_wh = old_wh
+            if new_s != old_s:
+                new_wh = float(r["wall_w"] or 0.0) * new_s / 3600.0
+                updates.append((round(new_s, 3), round(new_wh, 6), int(r["id"])))
+                changed_hours.add(hour)
+            hour_new_wh[hour] = hour_new_wh.get(hour, 0.0) + new_wh
+            hour_new_s[hour] = hour_new_s.get(hour, 0.0) + new_s
+            day_new_wh[day] = day_new_wh.get(day, 0.0) + new_wh
+            prev_epoch = epoch
+
+        hour_factors: List[Tuple[float, float, str]] = []
+        for hour in sorted(changed_hours):
+            old_wh = hour_old_wh.get(hour, 0.0)
+            old_s = hour_old_s.get(hour, 0.0)
+            f_wh = hour_new_wh.get(hour, 0.0) / old_wh if old_wh > 0 else 1.0
+            f_s = hour_new_s.get(hour, 0.0) / old_s if old_s > 0 else 1.0
+            hour_factors.append((f_s, f_wh, hour))
+
+        days = []
+        for day in sorted(day_old_wh):
+            before = day_old_wh[day] / 1000.0
+            after = day_new_wh.get(day, 0.0) / 1000.0
+            if abs(before - after) > 0.0005:
+                days.append({"day": day, "kwh_before": round(before, 4), "kwh_after": round(after, 4)})
+
+        result = {
+            "dry_run": dry_run,
+            "min_gap_s": round(min_gap, 2),
+            "samples_before": len(rows),
+            "samples_deleted": len(delete_ids),
+            "samples_trimmed": len(updates),
+            "app_hours_scaled": len(hour_factors),
+            "kwh_before": round(sum(day_old_wh.values()) / 1000.0, 4),
+            "kwh_after": round(sum(day_new_wh.values()) / 1000.0, 4),
+            "days": days,
+        }
+        if dry_run or (not delete_ids and not updates):
+            return result
+
+        with conn:
+            conn.executemany("DELETE FROM samples WHERE id = ?", [(i,) for i in delete_ids])
+            conn.executemany("UPDATE samples SET interval_s = ?, wh = ? WHERE id = ?", updates)
+            conn.executemany(
+                """
+                UPDATE app_hourly SET
+                    tracked_s = tracked_s * ?1,
+                    cpu_wh = cpu_wh * ?2,
+                    gpu_wh = gpu_wh * ?2,
+                    wall_wh = wall_wh * ?2
+                WHERE substr(hour_bucket, 1, 13) = ?3
+                """,
+                hour_factors,
+            )
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        return result
+    finally:
+        conn.close()

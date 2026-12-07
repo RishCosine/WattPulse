@@ -38,6 +38,7 @@ from db import (
     init_db,
     list_backups,
     migrate_legacy_data,
+    repair_duplicate_samples,
     restore_backup,
     validate_backup_path,
 )
@@ -47,6 +48,95 @@ ROOT_DIR = Path(__file__).parent
 DEFAULT_CONFIG_PATH = ROOT_DIR / "config.json"
 WEB_INDEX_PATH = ROOT_DIR / "web" / "index.html"
 MAX_IMPORT_BYTES = 50 * 1024 * 1024
+APP_VERSION = "1.3.0"
+
+
+# --- Single instance -------------------------------------------------------------------------
+# Several trackers writing to one database each record the full wall draw for their own
+# interval, so kWh and cost are multiplied by the number of copies (and RAM with it).
+# A named Windows mutex, scoped to the data folder, keeps it to one writer per database.
+_INSTANCE_MUTEX = None
+ERROR_ALREADY_EXISTS = 183
+ERROR_ACCESS_DENIED = 5
+
+
+def _instance_mutex_name() -> str:
+    import hashlib
+
+    digest = hashlib.sha1(str(DATA_DIR).lower().encode("utf-8")).hexdigest()[:12]
+    return f"Local\\RishCosine_WattPulse_Tracker_{digest}"
+
+
+def acquire_single_instance() -> bool:
+    """Return True if this process is the only tracker for DATA_DIR."""
+    global _INSTANCE_MUTEX
+    if os.name != "nt":
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    handle = kernel32.CreateMutexW(None, False, _instance_mutex_name())
+    err = ctypes.get_last_error()
+    if not handle:
+        # ACCESS_DENIED: an elevated tracker (scheduled task) already owns it.
+        return err != ERROR_ACCESS_DENIED
+    if err == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return False
+    _INSTANCE_MUTEX = handle  # held for the life of the process
+    return True
+
+
+class ExclusiveHTTPServer(ThreadingHTTPServer):
+    """Refuse to share the port. On Windows, SO_REUSEADDR (Python's default for HTTPServer)
+    lets a second server bind the same port silently, which is how duplicates went unnoticed."""
+
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            import socket
+
+            excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if excl is not None:
+                self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
+        super().server_bind()
+
+
+# --- Response cache ----------------------------------------------------------------------------
+# /api/stats aggregates the whole samples table (all-time, monthly, 30-day daily). Recomputing it
+# for every poll was the tracker's main CPU cost. New data only lands once per poll interval, so
+# identical requests inside that window reuse the previous result.
+class _TTLCache:
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._items: Dict[str, Tuple[float, Any]] = {}
+
+    def get(self, key: str, ttl: float) -> Any:
+        with self._lock:
+            hit = self._items.get(key)
+            if hit and (time.monotonic() - hit[0]) < ttl:
+                return hit[1]
+        return None
+
+    def put(self, key: str, value: Any) -> None:
+        with self._lock:
+            if len(self._items) > 32:
+                self._items.clear()
+            self._items[key] = (time.monotonic(), value)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+RESPONSE_CACHE = _TTLCache()
 
 
 def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -81,6 +171,7 @@ def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
         cfg["ui"].setdefault("width", "default")
         cfg["ui"].setdefault("theme", "obsidian")
         cfg["ui"].setdefault("sidebar_collapsed", False)
+        cfg["ui"].setdefault("tariff_confirmed", False)
     cfg.setdefault("detail_mode_enabled", True)
     cfg.setdefault("raw_sample_retention_days", 90)
     return cfg
@@ -338,14 +429,35 @@ def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str,
 
     if "tariff" in body and isinstance(body["tariff"], dict):
         t = dict(updated.get("tariff", {}))
-        for k in (
-            "preset", "currency", "mode", "flat_rate", "peak_rate", "offpeak_rate",
-            "peak_start_hour", "peak_end_hour", "surcharge_per_kwh", "tax_pct",
-            "fixed_monthly_charge", "household_baseline_kwh", "tiered_blocks",
-        ):
-            if k in body["tariff"]:
-                t[k] = body["tariff"][k]
+        src = body["tariff"]
+        for k in ("flat_rate", "peak_rate", "offpeak_rate", "surcharge_per_kwh", "fixed_monthly_charge", "household_baseline_kwh"):
+            if k in src and src[k] not in (None, ""):
+                t[k] = max(0.0, float(src[k]))
+        if "tax_pct" in src and src["tax_pct"] not in (None, ""):
+            t["tax_pct"] = max(0.0, min(100.0, float(src["tax_pct"])))
+        for k in ("peak_start_hour", "peak_end_hour"):
+            if k in src and src[k] not in (None, ""):
+                t[k] = int(float(src[k])) % 24
+        if "preset" in src:
+            t["preset"] = str(src["preset"])[:64]
+        if "currency" in src:
+            t["currency"] = str(src["currency"]).strip()[:8] or "RM"
+        if "mode" in src:
+            mode = str(src["mode"]).lower()
+            if mode not in ("flat", "tou", "tiered"):
+                raise ValueError(f"Unknown tariff mode: {mode}")
+            t["mode"] = mode
+        if "tiered_blocks" in src:
+            blocks = []
+            for b in src["tiered_blocks"] or []:
+                if not isinstance(b, (list, tuple)) or len(b) != 2:
+                    raise ValueError("Each tier must be [size_kWh or null, rate].")
+                size = None if b[0] in (None, "") else max(0.0, float(b[0]))
+                blocks.append([size, max(0.0, float(b[1]))])
+            t["tiered_blocks"] = blocks
         updated["tariff"] = t
+        # Saving any tariff means the user has looked at it; stop showing the first-run prompt.
+        updated["ui"] = {**updated.get("ui", {}), "tariff_confirmed": True}
 
     if "budget" in body and isinstance(body["budget"], dict):
         b = dict(updated.get("budget", {}))
@@ -361,13 +473,38 @@ def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str,
             u["scale"] = max(75, min(140, int(body["ui"]["scale"])))
         if "width" in body["ui"] and body["ui"]["width"] in ("compact", "default", "wide", "full"):
             u["width"] = body["ui"]["width"]
-        if "theme" in body["ui"] and body["ui"]["theme"] in ("obsidian", "midnight", "light"):
+        if "theme" in body["ui"] and body["ui"]["theme"] in ("obsidian", "midnight", "light", "system", "glass"):
             u["theme"] = body["ui"]["theme"]
         if "sidebar_collapsed" in body["ui"]:
             u["sidebar_collapsed"] = bool(body["ui"]["sidebar_collapsed"])
+        if body["ui"].get("tariff_confirmed") is True:
+            # One-way: the UI resends its whole view state, which may hold a stale false.
+            u["tariff_confirmed"] = True
         updated["ui"] = u
 
     return updated
+
+
+def build_live_payload(config: Dict[str, Any], collector: Optional[PowerCollector]) -> Dict[str, Any]:
+    """Latest reading plus the few settings needed to render it. No aggregate queries."""
+    tariff_cfg = resolve_tariff(config.get("tariff", {}))
+    rate_info = calculate_cost(1.0, tariff_cfg)
+    latest = (collector.latest_reading if collector and collector.latest_reading else get_latest_sample()) or {}
+    return {
+        "now": datetime.now().isoformat(timespec="seconds"),
+        "latest": latest,
+        "paused": collector.paused if collector else False,
+        "collector_error": collector.last_error if collector else None,
+        "health": collector.get_health() if collector else {},
+        "poll_interval_seconds": int(config.get("poll_interval_seconds", 10)),
+        "budget": config.get("budget", {}),
+        "hardware": config.get("hardware", {}),
+        "tariff": {
+            "name": tariff_cfg.get("name", ""),
+            "currency": tariff_cfg.get("currency", "RM"),
+            "effective_rate": rate_info["effective_rate"],
+        },
+    }
 
 
 def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
@@ -375,9 +512,55 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
         def log_message(self, format: str, *args: Any) -> None:
             return
 
+        def end_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if self.path.startswith("/api/"):
+                self.send_header("Cache-Control", "no-store")
+            else:
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                )
+            super().end_headers()
+
+        def _allowed_hosts(self) -> set:
+            port = self.server.server_address[1]
+            return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+
+        def _request_allowed(self, write: bool) -> bool:
+            """Only answer the dashboard itself.
+
+            The Host check stops DNS-rebinding pages from reading local data. For writes, a
+            cross-site Origin is refused and a custom header is required: browsers cannot add
+            it to a cross-site request without a CORS preflight, which this server never grants.
+            """
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in self._allowed_hosts():
+                self.send_error(HTTPStatus.FORBIDDEN, "Host not allowed")
+                return False
+            if write:
+                origin = (self.headers.get("Origin") or "").strip().lower()
+                if origin and origin not in {f"http://{h}" for h in self._allowed_hosts()}:
+                    self.send_error(HTTPStatus.FORBIDDEN, "Cross-site request refused")
+                    return False
+                if self.headers.get("X-WattPulse") != "1":
+                    self.send_error(HTTPStatus.FORBIDDEN, "Missing X-WattPulse header")
+                    return False
+            return True
+
         def _send_json(self, data: Dict[str, Any], status: int = HTTPStatus.OK) -> None:
             body = json.dumps(data).encode("utf-8")
             self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_raw_json(self, body: bytes) -> None:
+            self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -401,6 +584,16 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
             return self.rfile.read(length)
 
         def do_GET(self) -> None:
+            if not self._request_allowed(write=False):
+                return
+            try:
+                self._handle_get()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+
+        def _handle_get(self) -> None:
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
 
@@ -416,7 +609,23 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
 
+            if parsed.path == "/api/ping":
+                # Cheap liveness probe for the desktop launcher (no database work).
+                self._send_json({"ok": True, "app": "wattpulse", "version": APP_VERSION, "pid": os.getpid()})
+                return
+
+            if parsed.path == "/api/live":
+                # Small payload for the once-per-sample UI refresh: latest reading only.
+                self._send_json(build_live_payload(config_ref["data"], collector))
+                return
+
             if parsed.path == "/api/stats":
+                cache_key = "stats?" + parsed.query
+                ttl = max(5.0, float(config_ref["data"].get("poll_interval_seconds", 10)))
+                cached = RESPONSE_CACHE.get(cache_key, ttl)
+                if cached is not None:
+                    self._send_raw_json(cached)
+                    return
                 preset = qs.get("preset", [""])[0]
                 start_str = qs.get("start", [""])[0]
                 end_str = qs.get("end", [""])[0]
@@ -431,7 +640,9 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                         start_str=start_str, end_str=end_str,
                         range_hours=range_hours, selected_month=sel_month,
                     )
-                    self._send_json(payload)
+                    body = json.dumps(payload).encode("utf-8")
+                    RESPONSE_CACHE.put(cache_key, body)
+                    self._send_raw_json(body)
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
@@ -500,6 +711,9 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
         def do_POST(self) -> None:
+            if not self._request_allowed(write=True):
+                return
+            RESPONSE_CACHE.clear()
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
 
@@ -627,6 +841,56 @@ def print_cli_report(
             )
 
 
+def _port_in_use(host: str, port: int) -> bool:
+    import socket
+
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return True
+    except OSError:
+        return False
+
+
+def run_repair_duplicates(dry_run: bool) -> int:
+    if not acquire_single_instance():
+        print("WattPulse is running. Close it (tray icon > Exit) and run this again.", flush=True)
+        return 2
+    config = load_config()
+    host = config.get("dashboard_host", "127.0.0.1")
+    port = int(config.get("dashboard_port", 8765))
+    if _port_in_use(host, port):
+        # Trackers older than v1.3.0 do not hold the instance lock, so also check the port.
+        print(
+            f"Something is still answering on {host}:{port}, probably an older WattPulse tracker. "
+            "Stop every pythonw.exe running tracker.py (or reboot) and run this again.",
+            flush=True,
+        )
+        return 2
+
+    ensure_db_healthy()
+    init_db()
+    poll = float(config.get("poll_interval_seconds", 10))
+    preview = repair_duplicate_samples(poll, dry_run=True)
+    print(f"Samples: {preview['samples_before']}  (poll interval {poll:g} s)")
+    print(f"  remove {preview['samples_deleted']} duplicate samples, trim {preview['samples_trimmed']} intervals")
+    print(f"  total energy {preview['kwh_before']:.3f} kWh -> {preview['kwh_after']:.3f} kWh")
+    for d in preview["days"]:
+        print(f"    {d['day']}: {d['kwh_before']:.3f} -> {d['kwh_after']:.3f} kWh")
+    if not preview["samples_deleted"] and not preview["samples_trimmed"]:
+        print("Nothing to repair.")
+        return 0
+    if dry_run:
+        print("Dry run: database not changed.")
+        return 0
+
+    backup = create_backup(prefix="pre-repair")
+    print(f"Backup saved: {backup}")
+    result = repair_duplicate_samples(poll, dry_run=False)
+    print(f"Done. Removed {result['samples_deleted']} samples, trimmed {result['samples_trimmed']}.")
+    print("To undo, restore the backup above from Data > Backups in the app.")
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="WattPulse — PC Wattage Tracker & Global Electricity Cost Calculator")
     sub = parser.add_subparsers(dest="command")
@@ -640,7 +904,25 @@ def main() -> None:
     rep_p.add_argument("--end", default="", help="End date (YYYY-MM-DD)")
     rep_p.add_argument("--details", action="store_true", help="Show per-app / game wattage breakdown")
 
+    fix_p = sub.add_parser(
+        "repair-duplicates",
+        help="One-time fix for energy counted more than once while several trackers ran (before v1.3.0)",
+    )
+    fix_p.add_argument("--dry-run", action="store_true", help="Show what would change without touching the database")
+
     args = parser.parse_args()
+
+    # Tariff names contain characters like "—" and "≤" that cp1252 consoles cannot print.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+    if args.command == "repair-duplicates":
+        sys.exit(run_repair_duplicates(dry_run=args.dry_run))
+
+    if args.command != "report" and not acquire_single_instance():
+        print(f"WattPulse tracker is already running for {DATA_DIR}; exiting.", flush=True)
+        return
 
     migrate_legacy_data(ROOT_DIR)
     ensure_db_healthy()
@@ -655,17 +937,24 @@ def main() -> None:
 
     config_ref = {"data": config}
     collector = PowerCollector(config)
-    collector.start()
 
     host = config.get("dashboard_host", "127.0.0.1")
     port = int(config.get("dashboard_port", 8765))
 
     server: Optional[ThreadingHTTPServer] = None
     if not getattr(args, "no_web", False):
-        server = ThreadingHTTPServer((host, port), make_handler(config_ref, collector))
+        try:
+            server = ExclusiveHTTPServer((host, port), make_handler(config_ref, collector))
+        except OSError as exc:
+            # Port held by another program (or an older WattPulse without the instance lock).
+            # Exit instead of collecting without a dashboard, which would double-count energy.
+            print(f"WattPulse cannot listen on {host}:{port} ({exc}); exiting.", flush=True)
+            return
         print(f"WattPulse running at http://{host}:{port}", flush=True)
     else:
         print("WattPulse collector running (no web server).", flush=True)
+
+    collector.start()
 
     def handle_shutdown(signum: int, frame: Any) -> None:
         collector.stop()
