@@ -49,6 +49,7 @@ class PowerCollector:
         self.latest_apps: List[Dict[str, Any]] = []
         self.last_error: Optional[str] = None
         self._sample_counter = 0
+        self._health_cache: Optional[tuple] = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -93,6 +94,17 @@ class PowerCollector:
             self._terminate_helper()
 
     def get_health(self) -> Dict[str, Any]:
+        # Process RAM, DB size/row count and the backups folder change slowly; refreshing them
+        # at most every 30 s keeps the per-poll cost of /api/live and /api/stats near zero.
+        now = time.monotonic()
+        cached = self._health_cache
+        if cached is not None and (now - cached[0]) < 30.0:
+            return {**cached[1], "paused": self.paused, "cpu_mode": self._helper_mode, "gpu_mode": self._gpu_mode}
+        health = self._compute_health()
+        self._health_cache = (now, health)
+        return health
+
+    def _compute_health(self) -> Dict[str, Any]:
         tracker_ram = get_process_ram_mb(os.getpid()) or 0.0
         helper_pid = self._helper_proc.pid if (self._helper_proc and self._helper_proc.poll() is None) else None
         helper_ram = get_process_ram_mb(helper_pid) or 0.0

@@ -12,7 +12,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "WattPulse"
+# WATTPULSE_DATA_DIR lets a development copy run against its own database without touching the
+# installed app's history in %LOCALAPPDATA%\WattPulse.
+DATA_DIR = (
+    Path(os.environ["WATTPULSE_DATA_DIR"])
+    if os.environ.get("WATTPULSE_DATA_DIR")
+    else Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "WattPulse"
+)
 DB_PATH = DATA_DIR / "wattage.db"
 BACKUP_DIR = DATA_DIR / "backups"
 USER_CONFIG_PATH = DATA_DIR / "config.json"
@@ -1103,7 +1109,11 @@ def export_apps_csv(start_dt: Optional[datetime] = None, end_dt: Optional[dateti
 def get_db_stats(db_path: Path = DB_PATH) -> Dict[str, Any]:
     size_kb = round(db_path.stat().st_size / 1024.0, 1) if db_path.exists() else 0.0
     with get_connection(db_path) as conn:
-        cnt = conn.execute("SELECT COUNT(*) FROM samples").fetchone()[0]
+        # MAX(id) - MIN(id) reads two index pages instead of scanning every row like COUNT(*).
+        # Rows are only ever deleted from the old end (retention pruning), so the result is exact
+        # except after a merge import, where it is a close upper bound.
+        row = conn.execute("SELECT MIN(id), MAX(id) FROM samples").fetchone()
+    cnt = (row[1] - row[0] + 1) if row and row[0] is not None else 0
     return {"db_size_kb": size_kb, "sample_count": cnt}
 
 

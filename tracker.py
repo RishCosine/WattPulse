@@ -47,6 +47,95 @@ ROOT_DIR = Path(__file__).parent
 DEFAULT_CONFIG_PATH = ROOT_DIR / "config.json"
 WEB_INDEX_PATH = ROOT_DIR / "web" / "index.html"
 MAX_IMPORT_BYTES = 50 * 1024 * 1024
+APP_VERSION = "1.3.0"
+
+
+# --- Single instance -------------------------------------------------------------------------
+# Several trackers writing to one database each record the full wall draw for their own
+# interval, so kWh and cost are multiplied by the number of copies (and RAM with it).
+# A named Windows mutex, scoped to the data folder, keeps it to one writer per database.
+_INSTANCE_MUTEX = None
+ERROR_ALREADY_EXISTS = 183
+ERROR_ACCESS_DENIED = 5
+
+
+def _instance_mutex_name() -> str:
+    import hashlib
+
+    digest = hashlib.sha1(str(DATA_DIR).lower().encode("utf-8")).hexdigest()[:12]
+    return f"Local\\RishCosine_WattPulse_Tracker_{digest}"
+
+
+def acquire_single_instance() -> bool:
+    """Return True if this process is the only tracker for DATA_DIR."""
+    global _INSTANCE_MUTEX
+    if os.name != "nt":
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    handle = kernel32.CreateMutexW(None, False, _instance_mutex_name())
+    err = ctypes.get_last_error()
+    if not handle:
+        # ACCESS_DENIED: an elevated tracker (scheduled task) already owns it.
+        return err != ERROR_ACCESS_DENIED
+    if err == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return False
+    _INSTANCE_MUTEX = handle  # held for the life of the process
+    return True
+
+
+class ExclusiveHTTPServer(ThreadingHTTPServer):
+    """Refuse to share the port. On Windows, SO_REUSEADDR (Python's default for HTTPServer)
+    lets a second server bind the same port silently, which is how duplicates went unnoticed."""
+
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            import socket
+
+            excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if excl is not None:
+                self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
+        super().server_bind()
+
+
+# --- Response cache ----------------------------------------------------------------------------
+# /api/stats aggregates the whole samples table (all-time, monthly, 30-day daily). Recomputing it
+# for every poll was the tracker's main CPU cost. New data only lands once per poll interval, so
+# identical requests inside that window reuse the previous result.
+class _TTLCache:
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._items: Dict[str, Tuple[float, Any]] = {}
+
+    def get(self, key: str, ttl: float) -> Any:
+        with self._lock:
+            hit = self._items.get(key)
+            if hit and (time.monotonic() - hit[0]) < ttl:
+                return hit[1]
+        return None
+
+    def put(self, key: str, value: Any) -> None:
+        with self._lock:
+            if len(self._items) > 32:
+                self._items.clear()
+            self._items[key] = (time.monotonic(), value)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+RESPONSE_CACHE = _TTLCache()
 
 
 def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -361,13 +450,35 @@ def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str,
             u["scale"] = max(75, min(140, int(body["ui"]["scale"])))
         if "width" in body["ui"] and body["ui"]["width"] in ("compact", "default", "wide", "full"):
             u["width"] = body["ui"]["width"]
-        if "theme" in body["ui"] and body["ui"]["theme"] in ("obsidian", "midnight", "light"):
+        if "theme" in body["ui"] and body["ui"]["theme"] in ("obsidian", "midnight", "light", "system"):
             u["theme"] = body["ui"]["theme"]
         if "sidebar_collapsed" in body["ui"]:
             u["sidebar_collapsed"] = bool(body["ui"]["sidebar_collapsed"])
         updated["ui"] = u
 
     return updated
+
+
+def build_live_payload(config: Dict[str, Any], collector: Optional[PowerCollector]) -> Dict[str, Any]:
+    """Latest reading plus the few settings needed to render it. No aggregate queries."""
+    tariff_cfg = resolve_tariff(config.get("tariff", {}))
+    rate_info = calculate_cost(1.0, tariff_cfg)
+    latest = (collector.latest_reading if collector and collector.latest_reading else get_latest_sample()) or {}
+    return {
+        "now": datetime.now().isoformat(timespec="seconds"),
+        "latest": latest,
+        "paused": collector.paused if collector else False,
+        "collector_error": collector.last_error if collector else None,
+        "health": collector.get_health() if collector else {},
+        "poll_interval_seconds": int(config.get("poll_interval_seconds", 10)),
+        "budget": config.get("budget", {}),
+        "hardware": config.get("hardware", {}),
+        "tariff": {
+            "name": tariff_cfg.get("name", ""),
+            "currency": tariff_cfg.get("currency", "RM"),
+            "effective_rate": rate_info["effective_rate"],
+        },
+    }
 
 
 def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
@@ -378,6 +489,13 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
         def _send_json(self, data: Dict[str, Any], status: int = HTTPStatus.OK) -> None:
             body = json.dumps(data).encode("utf-8")
             self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_raw_json(self, body: bytes) -> None:
+            self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -416,7 +534,23 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
 
+            if parsed.path == "/api/ping":
+                # Cheap liveness probe for the desktop launcher (no database work).
+                self._send_json({"ok": True, "app": "wattpulse", "version": APP_VERSION, "pid": os.getpid()})
+                return
+
+            if parsed.path == "/api/live":
+                # Small payload for the once-per-sample UI refresh: latest reading only.
+                self._send_json(build_live_payload(config_ref["data"], collector))
+                return
+
             if parsed.path == "/api/stats":
+                cache_key = "stats?" + parsed.query
+                ttl = max(5.0, float(config_ref["data"].get("poll_interval_seconds", 10)))
+                cached = RESPONSE_CACHE.get(cache_key, ttl)
+                if cached is not None:
+                    self._send_raw_json(cached)
+                    return
                 preset = qs.get("preset", [""])[0]
                 start_str = qs.get("start", [""])[0]
                 end_str = qs.get("end", [""])[0]
@@ -431,7 +565,9 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                         start_str=start_str, end_str=end_str,
                         range_hours=range_hours, selected_month=sel_month,
                     )
-                    self._send_json(payload)
+                    body = json.dumps(payload).encode("utf-8")
+                    RESPONSE_CACHE.put(cache_key, body)
+                    self._send_raw_json(body)
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
@@ -500,6 +636,7 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
         def do_POST(self) -> None:
+            RESPONSE_CACHE.clear()
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
 
@@ -642,6 +779,10 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    if args.command != "report" and not acquire_single_instance():
+        print(f"WattPulse tracker is already running for {DATA_DIR}; exiting.", flush=True)
+        return
+
     migrate_legacy_data(ROOT_DIR)
     ensure_db_healthy()
     init_db()
@@ -655,17 +796,24 @@ def main() -> None:
 
     config_ref = {"data": config}
     collector = PowerCollector(config)
-    collector.start()
 
     host = config.get("dashboard_host", "127.0.0.1")
     port = int(config.get("dashboard_port", 8765))
 
     server: Optional[ThreadingHTTPServer] = None
     if not getattr(args, "no_web", False):
-        server = ThreadingHTTPServer((host, port), make_handler(config_ref, collector))
+        try:
+            server = ExclusiveHTTPServer((host, port), make_handler(config_ref, collector))
+        except OSError as exc:
+            # Port held by another program (or an older WattPulse without the instance lock).
+            # Exit instead of collecting without a dashboard, which would double-count energy.
+            print(f"WattPulse cannot listen on {host}:{port} ({exc}); exiting.", flush=True)
+            return
         print(f"WattPulse running at http://{host}:{port}", flush=True)
     else:
         print("WattPulse collector running (no web server).", flush=True)
+
+    collector.start()
 
     def handle_shutdown(signum: int, frame: Any) -> None:
         collector.stop()
