@@ -38,12 +38,13 @@ from db import (
     init_db,
     list_backups,
     migrate_legacy_data,
+    correct_gpu_history,
     repair_duplicate_samples,
     restore_backup,
     validate_backup_path,
 )
 from power_saver import PowerSaver, normalize_power_saver_config
-from tariff import PSU_RATING_LABELS, calculate_cost, get_presets_catalog, resolve_tariff
+from tariff import PSU_RATING_LABELS, calculate_cost, get_presets_catalog, get_psu_efficiency, resolve_tariff
 
 ROOT_DIR = Path(__file__).parent
 DEFAULT_CONFIG_PATH = ROOT_DIR / "config.json"
@@ -930,6 +931,54 @@ def run_repair_duplicates(dry_run: bool) -> int:
     return 0
 
 
+def run_correct_gpu_history(dry_run: bool = False) -> int:
+    """Apply the automatic sensorless-GPU correction to readings recorded before it existed."""
+    if not dry_run and not acquire_single_instance():
+        print("WattPulse is running. Close it (tray icon > Exit) and run this again.", flush=True)
+        return 2
+    est_path = DATA_DIR / "gpu_estimate.json"
+    try:
+        est = json.loads(est_path.read_text(encoding="utf-8"))
+    except Exception:
+        print("No GPU estimate data yet. Run WattPulse until the GPU has been idle once, then try again.")
+        return 1
+    if est.get("history_corrected"):
+        print(f"History was already corrected (on {est['history_corrected']}). Nothing to do.")
+        return 0
+    floor, idle_ref = est.get("p8_floor_w"), est.get("idle_ref_w")
+    if not floor or not idle_ref or floor <= idle_ref:
+        print("This GPU needs no correction.")
+        return 0
+    correction = float(floor) - float(idle_ref)
+    # Samples written before automatic correction started are the raw driver estimates.
+    since = float(est.get("since_epoch") or est_path.stat().st_ctime)
+    hw = load_config().get("hardware", {})
+
+    ensure_db_healthy()
+    init_db()
+    preview = correct_gpu_history(correction, since, lambda dc: get_psu_efficiency(dc, hw), min_raw_w=float(floor) - 1.0, dry_run=True)
+    print(f"GPU correction {correction:.1f} W for readings before {datetime.fromtimestamp(since):%Y-%m-%d %H:%M}")
+    print(f"  {preview['samples_corrected']} readings, energy {preview['kwh_before']:.3f} kWh -> {preview['kwh_after']:.3f} kWh")
+    for d in preview["days"]:
+        print(f"    {d['day']}: {d['kwh_before']:.3f} -> {d['kwh_after']:.3f} kWh")
+    if not preview["samples_corrected"]:
+        print("Nothing to correct.")
+        return 0
+    if dry_run:
+        print("Dry run: database not changed.")
+        return 0
+
+    backup = create_backup(prefix="pre-gpu-correction")
+    print(f"Backup saved: {backup}")
+    result = correct_gpu_history(correction, since, lambda dc: get_psu_efficiency(dc, hw), min_raw_w=float(floor) - 1.0, dry_run=False)
+    est["history_corrected"] = datetime.now().isoformat(timespec="seconds")
+    est["since_epoch"] = since
+    est_path.write_text(json.dumps(est), encoding="utf-8")
+    print(f"Done. Corrected {result['samples_corrected']} readings.")
+    print("To undo, restore the backup above from Data > Backups in the app.")
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="WattPulse — PC Wattage Tracker & Global Electricity Cost Calculator")
     sub = parser.add_subparsers(dest="command")
@@ -948,6 +997,11 @@ def main() -> None:
         help="One-time fix for energy counted more than once while several trackers ran (before v1.3.0)",
     )
     fix_p.add_argument("--dry-run", action="store_true", help="Show what would change without touching the database")
+    gpu_p = sub.add_parser(
+        "correct-gpu-history",
+        help="Apply the automatic GPU idle correction to readings recorded before it existed (cards with no power sensor)",
+    )
+    gpu_p.add_argument("--dry-run", action="store_true", help="Show what would change without touching the database")
 
     args = parser.parse_args()
 
@@ -958,6 +1012,8 @@ def main() -> None:
 
     if args.command == "repair-duplicates":
         sys.exit(run_repair_duplicates(dry_run=args.dry_run))
+    if args.command == "correct-gpu-history":
+        sys.exit(run_correct_gpu_history(dry_run=args.dry_run))
 
     if args.command != "report" and not acquire_single_instance():
         print(f"WattPulse tracker is already running for {DATA_DIR}; exiting.", flush=True)

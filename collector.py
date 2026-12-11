@@ -66,7 +66,15 @@ class GpuEstimateCorrector:
 
     def _save(self) -> None:
         try:
-            self._path.write_text(json.dumps({"p8_floor_w": self.floor_w, "idle_ref_w": self.idle_ref_w}), encoding="utf-8")
+            data: Dict[str, Any] = {}
+            try:
+                data = json.loads(self._path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+            # Record when automatic correction began, so `tracker.py correct-gpu-history` knows which samples predate it.
+            data.setdefault("since_epoch", time.time())
+            data.update({"p8_floor_w": self.floor_w, "idle_ref_w": self.idle_ref_w})
+            self._path.write_text(json.dumps(data), encoding="utf-8")
         except Exception:
             pass
 

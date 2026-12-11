@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # WATTPULSE_DATA_DIR lets a development copy run against its own database without touching the
 # installed app's history in %LOCALAPPDATA%\WattPulse.
@@ -1148,6 +1148,114 @@ def maintain_db(retention_days: int = 90, db_path: Path = DB_PATH) -> None:
         conn.execute("DELETE FROM samples WHERE epoch < ?", (cutoff,))
         conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
     maybe_create_daily_backup(db_path)
+
+
+def correct_gpu_history(
+    correction_w: float,
+    before_epoch: float,
+    psu_eff: Callable[[float], float],
+    min_raw_w: float = 0.0,
+    dry_run: bool = False,
+    db_path: Path = DB_PATH,
+) -> Dict[str, Any]:
+    """Apply the sensorless-GPU correction to samples recorded before it existed.
+
+    Each sample before ``before_epoch`` gets ``gpu_w - correction_w`` (not below 0). Wall watts are
+    recomputed from the new DC total with the PSU efficiency at that load, keeping the sample's own
+    calibration factor, and ``wh`` follows. Per-app hourly GPU energy is reduced for the same hour:
+    apps share the dynamic part (above the 8 W idle floor given to System & Idle) and are scaled
+    by how much of it remains; System & Idle absorbs the rest. App wall energy drops by the removed
+    GPU energy times the hour's wall/DC ratio.
+    """
+    floor = 8.0  # matches gpu_floor in process_monitor attribution
+    conn = sqlite3.connect(str(db_path), timeout=20)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT id, ts, interval_s, cpu_w, gpu_w, overhead_w, wall_w, wh FROM samples "
+            "WHERE epoch < ? AND gpu_w >= ? ORDER BY epoch, id",
+            # Raw driver estimates never fall below the learned floor; anything lower is already corrected.
+            (before_epoch, max(0.01, min_raw_w)),
+        ).fetchall()
+
+        updates: List[Tuple[float, float, float, int]] = []
+        hours: Dict[str, Dict[str, float]] = {}
+        day_old: Dict[str, float] = {}
+        day_new: Dict[str, float] = {}
+        for r in rows:
+            hrs = float(r["interval_s"] or 0.0) / 3600.0
+            cpu, gpu, ovh = float(r["cpu_w"]), float(r["gpu_w"]), float(r["overhead_w"])
+            wall_old, wh_old = float(r["wall_w"]), float(r["wh"] or 0.0)
+            dc_old = cpu + gpu + ovh
+            gpu_new = max(0.0, gpu - correction_w)
+            dc_new = cpu + gpu_new + ovh
+            # wall = dc / eff(dc) * cal  ->  keep this sample's cal, re-evaluate eff at the new load
+            cal = (wall_old * psu_eff(dc_old) / dc_old) if dc_old > 0 else 1.0
+            wall_new = dc_new / psu_eff(dc_new) * cal if dc_new > 0 else 0.0
+            wh_new = wall_new * hrs
+            updates.append((round(gpu_new, 2), round(wall_new, 2), round(wh_new, 6), int(r["id"])))
+
+            h = hours.setdefault(str(r["ts"])[:13], {"g_old": 0.0, "g_new": 0.0, "d_old": 0.0, "d_new": 0.0, "w_old": 0.0, "dc_old": 0.0})
+            h["g_old"] += gpu * hrs
+            h["g_new"] += gpu_new * hrs
+            h["d_old"] += max(0.0, gpu - floor) * hrs
+            h["d_new"] += max(0.0, gpu_new - floor) * hrs
+            h["w_old"] += wall_old * hrs
+            h["dc_old"] += dc_old * hrs
+            day = str(r["ts"])[:10]
+            day_old[day] = day_old.get(day, 0.0) + wh_old
+            day_new[day] = day_new.get(day, 0.0) + wh_new
+
+        result = {
+            "dry_run": dry_run,
+            "correction_w": round(correction_w, 2),
+            "samples_corrected": len(updates),
+            "kwh_before": round(sum(day_old.values()) / 1000.0, 4),
+            "kwh_after": round(sum(day_new.values()) / 1000.0, 4),
+            "days": [
+                {"day": d, "kwh_before": round(day_old[d] / 1000.0, 4), "kwh_after": round(day_new[d] / 1000.0, 4)}
+                for d in sorted(day_old)
+            ],
+        }
+        if dry_run or not updates:
+            return result
+
+        with conn:
+            conn.executemany("UPDATE samples SET gpu_w = ?, wall_w = ?, wh = ? WHERE id = ?", updates)
+            for hour, h in hours.items():
+                removed = h["g_old"] - h["g_new"]
+                if removed <= 0:
+                    continue
+                k = h["w_old"] / h["dc_old"] if h["dc_old"] > 0 else 1.0
+                apps = conn.execute(
+                    "SELECT app_name, gpu_wh FROM app_hourly WHERE substr(hour_bucket, 1, 13) = ?", (hour,)
+                ).fetchall()
+                if not apps:
+                    continue
+                f_dyn = h["d_new"] / h["d_old"] if h["d_old"] > 0 else 1.0
+                left = removed
+                cuts: Dict[str, float] = {}
+                for a in apps:
+                    if a["app_name"] != "System & Idle":
+                        cut = min(float(a["gpu_wh"]) * (1.0 - f_dyn), left)
+                        cuts[a["app_name"]] = cut
+                        left -= cut
+                for a in apps:
+                    if a["app_name"] == "System & Idle":
+                        cuts[a["app_name"]] = min(float(a["gpu_wh"]), max(0.0, left))
+                conn.executemany(
+                    """
+                    UPDATE app_hourly SET
+                        gpu_wh = MAX(0, gpu_wh - ?1),
+                        wall_wh = MAX(0, wall_wh - ?1 * ?2)
+                    WHERE substr(hour_bucket, 1, 13) = ?3 AND app_name = ?4
+                    """,
+                    [(cut, k, hour, name) for name, cut in cuts.items() if cut > 0],
+                )
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        return result
+    finally:
+        conn.close()
 
 
 def repair_duplicate_samples(
