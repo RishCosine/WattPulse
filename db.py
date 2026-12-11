@@ -24,9 +24,22 @@ BACKUP_DIR = DATA_DIR / "backups"
 USER_CONFIG_PATH = DATA_DIR / "config.json"
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """`with get_connection() as conn:` commits (or rolls back) and then closes.
+
+    A plain sqlite3 connection's context manager only ends the transaction and leaves the
+    connection open until garbage collection, so every sample left a file handle behind."""
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def get_connection(db_path: Path = DB_PATH) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=20)
+    conn = sqlite3.connect(str(db_path), timeout=20, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")

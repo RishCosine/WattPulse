@@ -206,6 +206,25 @@
     .live[data-state="paused"] .live-dot { background: transparent; outline: 1px solid var(--dim); }
     .live[data-state="stale"] .live-dot { background: var(--crit); }
     .live b { color: var(--signal-text); font-weight: 700; }
+    .ps-toggle {
+      display: inline-flex; align-items: center; gap: 8px;
+      height: 28px; padding: 0 10px;
+      border: 1px solid var(--line-strong); background: var(--bg); color: var(--text);
+      cursor: pointer; white-space: nowrap; font: inherit;
+    }
+    .ps-toggle[hidden] { display: none; }
+    .est-tag { display: inline-block; margin-left: 4px; padding: 0 4px; font-size: 0.68rem; color: var(--dim); border: 1px dashed var(--line-strong); cursor: help; }
+    .est-tag[hidden] { display: none; }
+    .ps-toggle:hover { border-color: var(--dim); }
+    .ps-toggle:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+    .ps-track { position: relative; width: 26px; height: 14px; border: 1px solid var(--dim); flex: none; transition: background .15s, border-color .15s; }
+    .ps-knob { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; background: var(--dim); transition: left .15s, background .15s; }
+    .ps-toggle[aria-checked="true"] .ps-track { background: var(--signal); border-color: var(--signal); }
+    .ps-toggle[aria-checked="true"] .ps-knob { left: 14px; background: var(--bg); }
+    .ps-state { color: var(--dim); }
+    .ps-toggle[data-mode="saver"] .ps-state { color: var(--signal-text); font-weight: 700; }
+    .ps-toggle[data-mode="error"] .ps-state { color: var(--crit); }
+    @media (prefers-reduced-motion: reduce) { .ps-track, .ps-knob { transition: none; } }
     #quickPreset { max-width: clamp(140px, 22vw, 280px); height: 28px; }
 
     /* ---------- Shell ---------- */
@@ -577,6 +596,9 @@
     html[data-theme="glass"] .btn.primary:hover { background: linear-gradient(180deg, #ffc061, #ffa21f); }
     html[data-theme="glass"] .live { background: var(--glass-fill); border-color: var(--glass-edge); box-shadow: var(--glass-spec); height: 30px; padding: 0 12px; }
     html[data-theme="glass"] .live-dot { border-radius: 50%; box-shadow: 0 0 10px var(--signal); }
+    html[data-theme="glass"] .ps-toggle { background: var(--glass-fill); border-color: var(--glass-edge); box-shadow: var(--glass-spec); height: 30px; padding: 0 12px; border-radius: 999px; }
+    html[data-theme="glass"] .ps-track { border-radius: 999px; }
+    html[data-theme="glass"] .ps-knob { border-radius: 50%; }
     html[data-theme="glass"] .seg { padding: 2px; gap: 2px; background: var(--raised); border-color: var(--line); }
     html[data-theme="glass"] .seg button { border-right: 0; border-radius: 999px; height: 26px; padding: 0 12px; transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease; }
     html[data-theme="glass"] .seg button[aria-pressed="true"] { background: var(--glass-fill), var(--signal); color: var(--signal-ink); box-shadow: var(--glass-spec), 0 2px 8px rgba(0, 0, 0, 0.18); }
@@ -728,6 +750,12 @@
     </nav>
 
     <div class="topbar-right">
+      <button type="button" class="ps-toggle" id="psToggle" role="switch" aria-checked="false" data-action="powersaver" data-mode="off"
+        title="Auto power saver: switches Windows to the Power saver plan when the PC is idle and no remote session is active. The PC never sleeps, so remote access stays connected.">
+        <span class="ps-track" aria-hidden="true"><span class="ps-knob"></span></span>
+        <span>Power saver</span>
+        <span class="ps-state" id="psState">Off</span>
+      </button>
       <button type="button" class="live" id="livePill" data-action="pause" aria-label="Live wall draw. Click to pause or resume tracking." title="Pause / resume tracking (Ctrl+P)">
         <span class="live-dot" aria-hidden="true"></span>
         <span id="liveText">Connecting…</span>
@@ -793,7 +821,7 @@
               <table class="parts" aria-label="Wall draw breakdown">
                 <tbody>
                   <tr><td><span class="swatch sw-cpu" aria-hidden="true"></span>CPU package</td><td id="liveCpu">-- W</td><td id="liveCpuSub">--</td></tr>
-                  <tr><td><span class="swatch sw-gpu" aria-hidden="true"></span>GPU</td><td id="liveGpu">-- W</td><td id="liveGpuSub">--</td></tr>
+                  <tr><td><span class="swatch sw-gpu" aria-hidden="true"></span>GPU <span class="est-tag" id="liveGpuEst" hidden title="">est.</span></td><td id="liveGpu">-- W</td><td id="liveGpuSub">--</td></tr>
                   <tr><td><span class="swatch sw-loss" aria-hidden="true"></span>Overhead + PSU loss</td><td id="liveLoss">-- W</td><td id="liveEffSub">--</td></tr>
                 </tbody>
               </table>
@@ -1019,6 +1047,7 @@
                 <div class="field"><label for="cfgPsuEff">Fixed PSU efficiency (0.50–0.99)</label><input type="number" step="0.01" min="0.5" max="0.99" id="cfgPsuEff" inputmode="decimal" /><span class="hint">Used only when the rating is "Fixed".</span></div>
                 <div class="field"><label for="cfgOverhead">Base system overhead (W)</label><input type="number" step="1" min="0" max="150" id="cfgOverhead" inputmode="numeric" /><span class="hint">Motherboard, RAM, drives and fans.</span></div>
                 <div class="field"><label for="cfgCalMult">Calibration multiplier</label><input type="number" step="0.01" min="0.5" max="1.5" id="cfgCalMult" inputmode="decimal" /></div>
+                <div class="field"><label for="cfgGpuCorr">GPU power correction (W)</label><input type="number" step="1" min="0" max="300" id="cfgGpuCorr" inputmode="numeric" /><span class="hint" id="cfgGpuCorrHint">Subtracted from the GPU reading only when the card has no power sensor and the driver's figure is an estimate.</span></div>
                 <div class="field"><label for="cfgInterval">Sample every (seconds)</label><input type="number" min="2" max="300" id="cfgInterval" inputmode="numeric" /><span class="hint">Higher values use less CPU. 10–30 s is plenty for billing.</span></div>
                 <div class="field">
                   <label for="cfgDetailMode">Per-app tracking</label>
@@ -1108,7 +1137,7 @@
 
   <dialog id="aboutModal" closedby="any" aria-labelledby="aboutTitle">
     <div class="dlg-head"><h2 id="aboutTitle">About WattPulse</h2><button type="button" class="icon-btn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-    <dl class="kv" id="aboutBody"><dt>Version</dt><dd>1.3.0</dd></dl>
+    <dl class="kv" id="aboutBody"><dt>Version</dt><dd>1.4.0</dd></dl>
   </dialog>
 
   <dialog id="shortcutsModal" closedby="any" aria-labelledby="shortcutsTitle">
@@ -1307,13 +1336,20 @@
 
   function renderAbout() {
     const h = (S.live || S.stats || {}).health || {};
+    const ps = (S.live || {}).power_saver;
+    const psRows = !ps ? [] : [
+      ["Power saver", !ps.enabled ? "Off" : ps.error ? `On, problem: ${ps.error}` : `On (${ps.mode}), idle ${Math.floor((ps.idle_s || 0) / 60)} min, threshold ${ps.idle_minutes} min`],
+      ["Remote apps seen", (ps.remote_apps_running || []).join(", ") || "none running"],
+      ["Recent switches", (ps.history || []).slice(-5).reverse().map(e => `${fmtStamp(e.ts)} ${e.event}: ${e.reason || ""}`).join(" | ") || "none yet"],
+    ];
     const rows = [
-      ["Version", "1.3.0 (Publisher: RishCosine)"],
+      ["Version", "1.4.0 (Publisher: RishCosine)"],
       ["CPU sensor", h.cpu_mode || "--"],
-      ["GPU sensor", h.gpu_mode || "--"],
+      ["GPU sensor", (h.gpu_mode || "--") + ({ sensor: " (real power sensor)", estimated: " (no power sensor: power is an estimate)", none: " (no power reading)" }[h.gpu_power_source] || "")],
       ["Tracker RAM", h.total_ram_mb != null ? `${h.total_ram_mb} MB (Python ${h.tracker_ram_mb} MB + sensor helper ${h.helper_ram_mb} MB)` : "--"],
       ["Database", `${num(h.sample_count || 0, 0)} samples, ${num(h.db_size_kb || 0, 0)} KB`],
       ["Data folder", h.data_dir || "%LOCALAPPDATA%\\WattPulse"],
+      ...psRows,
     ];
     $("aboutBody").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
   }
@@ -1339,6 +1375,38 @@
       refreshLive();
     } catch (err) { toast(err.message); }
   }
+  async function togglePowerSaver() {
+    closeMenus();
+    const btn = $("psToggle");
+    const enable = btn.getAttribute("aria-checked") !== "true";
+    btn.disabled = true;
+    try {
+      const d = await postJson("/api/power-saver", { enabled: enable });
+      renderPowerSaver(d.power_saver);
+      toast(enable ? `Auto power saver on (after ${d.power_saver?.idle_minutes ?? 5} min idle)` : "Auto power saver off, normal power plan restored");
+      setTimeout(refreshLive, 1500);
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+  }
+  function renderPowerSaver(ps) {
+    const btn = $("psToggle");
+    if (!ps || ps.supported === false) { btn.hidden = true; return; }
+    btn.hidden = false;
+    const on = !!ps.enabled;
+    const mode = !on ? "off" : ps.error ? "error" : ps.mode;
+    btn.setAttribute("aria-checked", String(on));
+    btn.dataset.mode = mode;
+    $("psState").textContent = !on ? "Off" : ps.error ? "Needs attention" : mode === "saver" ? "Saving" : "Normal";
+    const idleMin = Math.floor((ps.idle_s || 0) / 60);
+    const lines = [on
+      ? `Auto power saver is on. Switches to Power saver after ${ps.idle_minutes} min with no input and no remote session.`
+      : "Auto power saver is off. Click to turn it on."];
+    if (on && ps.error) lines.push(`Problem: ${ps.error}`);
+    if (on && !ps.error) lines.push(mode === "saver" ? "Now: saving power." : `Now: normal (idle ${idleMin} min).`);
+    if (ps.remote_active) lines.push("Remote session active: staying at normal power.");
+    if (ps.last_switch) lines.push(`Last switch ${fmtStamp(ps.last_switch)}: ${ps.reason || ""}`);
+    btn.title = lines.join("\n");
+  }
   async function backupNow() {
     closeMenus();
     try {
@@ -1361,6 +1429,7 @@
     open: id => openModal(id),
     view: v => switchView(v),
     pause: togglePause,
+    powersaver: togglePowerSaver,
     backup: backupNow,
     folder: openDataFolder,
     refresh: refreshNow,
@@ -1531,6 +1600,7 @@
     pill.dataset.state = d.paused ? "paused" : "live";
     $("liveText").innerHTML = d.paused ? "Paused" : (has ? `<b>${num(wall, 1)}</b> W` : "Waiting for sensors…");
     $("menuPauseLabel").textContent = d.paused ? "Resume Tracking" : "Pause Tracking";
+    renderPowerSaver(d.power_saver);
 
     const banner = $("errorBanner");
     banner.textContent = d.collector_error ? `Sensor problem: ${d.collector_error}` : "";
@@ -1548,8 +1618,16 @@
       : "Waiting for the first sensor reading…";
     $("liveCpu").textContent = has ? watts(cpu) : "-- W";
     $("liveCpuSub").textContent = L.cpu_load_pct != null ? `${L.cpu_load_pct}% load` : "--";
+    const gpuEst = L.gpu_power_source === "estimated";
+    const gpuCorr = Number(d.hardware?.gpu_correction_watts || 0);
     $("liveGpu").textContent = has ? watts(gpu) : "-- W";
     $("liveGpuSub").textContent = L.gpu_pstate ? `${L.gpu_pstate}, ${L.gpu_util ?? "--"}% busy` : "no NVIDIA GPU";
+    const estTag = $("liveGpuEst");
+    estTag.hidden = !gpuEst;
+    estTag.title = gpuEst
+      ? `Estimated: this graphics card has no power sensor, so the driver only gives a rough figure (${num(L.gpu_reported_w ?? gpu, 1)} W)` +
+        (gpuCorr > 0 ? `, minus your ${num(gpuCorr, 0)} W correction.` : ". It can read far too high at idle. Set a GPU power correction in Tariff & Hardware, ideally checked with a wall power meter.")
+      : "";
     $("liveLoss").textContent = has ? watts(loss) : "-- W";
     $("liveEffSub").textContent = L.psu_eff ? `PSU ${num(L.psu_eff * 100, 1)}% efficient` : "--";
 
@@ -1604,6 +1682,11 @@
     $("cfgPsuEff").value = hw.psu_efficiency ?? 0.88;
     $("cfgOverhead").value = hw.system_overhead_watts ?? 18;
     $("cfgCalMult").value = hw.calibration_multiplier ?? 1.0;
+    $("cfgGpuCorr").value = hw.gpu_correction_watts ?? 0;
+    const gpuSrc = (d.health || {}).gpu_power_source;
+    $("cfgGpuCorrHint").textContent = gpuSrc === "estimated"
+      ? "Your card has no power sensor, so its GPU watts are an estimate. With the PC idle, compare WattPulse's wall draw to a plug-in power meter and enter the difference here."
+      : "Only used when a card has no power sensor. Your GPU reports real power, so leave this at 0.";
     $("cfgInterval").value = d.config?.poll_interval_seconds ?? 10;
     $("cfgDetailMode").value = String(d.config?.detail_mode_enabled !== false);
     $("cfgBudgetLimit").value = d.budget?.monthly_cost_limit ?? 40;
@@ -2104,6 +2187,7 @@
           psu_efficiency: numVal("cfgPsuEff", 0.88),
           system_overhead_watts: numVal("cfgOverhead", 18),
           calibration_multiplier: numVal("cfgCalMult", 1),
+          gpu_correction_watts: numVal("cfgGpuCorr", 0),
         },
         tariff: {
           preset: $("cfgPreset").value,

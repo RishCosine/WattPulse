@@ -42,13 +42,14 @@ from db import (
     restore_backup,
     validate_backup_path,
 )
+from power_saver import PowerSaver, normalize_power_saver_config
 from tariff import PSU_RATING_LABELS, calculate_cost, get_presets_catalog, resolve_tariff
 
 ROOT_DIR = Path(__file__).parent
 DEFAULT_CONFIG_PATH = ROOT_DIR / "config.json"
 WEB_INDEX_PATH = ROOT_DIR / "web" / "index.html"
 MAX_IMPORT_BYTES = 50 * 1024 * 1024
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 
 # --- Single instance -------------------------------------------------------------------------
@@ -159,6 +160,7 @@ def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
             "above_1500": "my_tnb_above_1500",
         }.get(tier, "my_tnb_under_800")
         cfg["tariff"] = {"preset": preset}
+    cfg["hardware"].setdefault("gpu_correction_watts", 0.0)
     if "budget" not in cfg or not isinstance(cfg["budget"], dict):
         cfg["budget"] = {"monthly_cost_limit": 40.0, "watt_ceiling": 250.0}
     else:
@@ -174,12 +176,15 @@ def normalize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
         cfg["ui"].setdefault("tariff_confirmed", False)
     cfg.setdefault("detail_mode_enabled", True)
     cfg.setdefault("raw_sample_retention_days", 90)
+    cfg["power_saver"] = normalize_power_saver_config(cfg.get("power_saver"))
     return cfg
 
 
 def load_config() -> Dict[str, Any]:
     cfg_file = USER_CONFIG_PATH if USER_CONFIG_PATH.exists() else DEFAULT_CONFIG_PATH
-    with open(cfg_file, "r", encoding="utf-8") as f:
+    # utf-8-sig: config.json edited with Notepad or saved by Windows PowerShell 5 starts with a
+    # BOM, which plain utf-8 json.load rejects, stopping the tracker at startup.
+    with open(cfg_file, "r", encoding="utf-8-sig") as f:
         return normalize_config(json.load(f))
 
 
@@ -423,6 +428,8 @@ def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str,
         for k in ("system_overhead_watts", "psu_rated_watts", "psu_efficiency", "calibration_multiplier"):
             if k in body["hardware"] and body["hardware"][k] is not None:
                 hw[k] = float(body["hardware"][k])
+        if body["hardware"].get("gpu_correction_watts") not in (None, ""):
+            hw["gpu_correction_watts"] = max(0.0, min(300.0, float(body["hardware"]["gpu_correction_watts"])))
         if "psu_rating" in body["hardware"]:
             hw["psu_rating"] = str(body["hardware"]["psu_rating"])
         updated["hardware"] = hw
@@ -482,10 +489,21 @@ def _apply_config_update(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str,
             u["tariff_confirmed"] = True
         updated["ui"] = u
 
+    if "power_saver" in body and isinstance(body["power_saver"], dict):
+        ps = dict(updated.get("power_saver", {}))
+        src = body["power_saver"]
+        if "enabled" in src:
+            ps["enabled"] = bool(src["enabled"])
+        if "idle_minutes" in src and src["idle_minutes"] not in (None, ""):
+            ps["idle_minutes"] = int(float(src["idle_minutes"]))
+        updated["power_saver"] = normalize_power_saver_config(ps)
+
     return updated
 
 
-def build_live_payload(config: Dict[str, Any], collector: Optional[PowerCollector]) -> Dict[str, Any]:
+def build_live_payload(
+    config: Dict[str, Any], collector: Optional[PowerCollector], saver: Optional[PowerSaver] = None
+) -> Dict[str, Any]:
     """Latest reading plus the few settings needed to render it. No aggregate queries."""
     tariff_cfg = resolve_tariff(config.get("tariff", {}))
     rate_info = calculate_cost(1.0, tariff_cfg)
@@ -504,10 +522,18 @@ def build_live_payload(config: Dict[str, Any], collector: Optional[PowerCollecto
             "currency": tariff_cfg.get("currency", "RM"),
             "effective_rate": rate_info["effective_rate"],
         },
+        "power_saver": saver.get_status() if saver else None,
     }
 
 
-def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
+def make_handler(config_ref: Dict[str, Any], collector: PowerCollector, saver: Optional[PowerSaver] = None):
+    def apply_config(cfg: Dict[str, Any]) -> None:
+        save_config(cfg)
+        config_ref["data"] = cfg
+        collector.reload_config(cfg)
+        if saver:
+            saver.reload_config(cfg)
+
     class DashboardHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -616,7 +642,7 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
 
             if parsed.path == "/api/live":
                 # Small payload for the once-per-sample UI refresh: latest reading only.
-                self._send_json(build_live_payload(config_ref["data"], collector))
+                self._send_json(build_live_payload(config_ref["data"], collector, saver))
                 return
 
             if parsed.path == "/api/stats":
@@ -721,9 +747,7 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                 try:
                     body = json.loads(self._read_body_bytes().decode("utf-8"))
                     cfg = _apply_config_update(config_ref["data"], body)
-                    save_config(cfg)
-                    config_ref["data"] = cfg
-                    collector.reload_config(cfg)
+                    apply_config(cfg)
                     self._send_json({"ok": True, "config": cfg})
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
@@ -737,9 +761,7 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                     res = import_backup_json(payload, mode=mode)
                     if restore_cfg and isinstance(payload.get("config"), dict):
                         cfg = _apply_config_update(config_ref["data"], payload["config"])
-                        save_config(cfg)
-                        config_ref["data"] = cfg
-                        collector.reload_config(cfg)
+                        apply_config(cfg)
                         res["config_restored"] = True
                     self._send_json({"ok": True, **res})
                 except Exception as exc:
@@ -789,6 +811,23 @@ def make_handler(config_ref: Dict[str, Any], collector: PowerCollector):
                     paused = bool(body["paused"]) if "paused" in body else (not collector.paused)
                     new_state = collector.set_paused(paused)
                     self._send_json({"ok": True, "paused": new_state})
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+            if parsed.path == "/api/power-saver":
+                if saver is None:
+                    self._send_json({"error": "Auto power saver is not running."}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    raw = self._read_body_bytes()
+                    body = json.loads(raw.decode("utf-8")) if raw else {}
+                    current = config_ref["data"].get("power_saver", {})
+                    if "enabled" not in body:
+                        body["enabled"] = not current.get("enabled", False)
+                    cfg = _apply_config_update(config_ref["data"], {"power_saver": body})
+                    apply_config(cfg)
+                    self._send_json({"ok": True, "power_saver": saver.get_status()})
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
@@ -937,6 +976,7 @@ def main() -> None:
 
     config_ref = {"data": config}
     collector = PowerCollector(config)
+    saver = PowerSaver(config)
 
     host = config.get("dashboard_host", "127.0.0.1")
     port = int(config.get("dashboard_port", 8765))
@@ -944,7 +984,7 @@ def main() -> None:
     server: Optional[ThreadingHTTPServer] = None
     if not getattr(args, "no_web", False):
         try:
-            server = ExclusiveHTTPServer((host, port), make_handler(config_ref, collector))
+            server = ExclusiveHTTPServer((host, port), make_handler(config_ref, collector, saver))
         except OSError as exc:
             # Port held by another program (or an older WattPulse without the instance lock).
             # Exit instead of collecting without a dashboard, which would double-count energy.
@@ -955,8 +995,10 @@ def main() -> None:
         print("WattPulse collector running (no web server).", flush=True)
 
     collector.start()
+    saver.start()
 
     def handle_shutdown(signum: int, frame: Any) -> None:
+        saver.stop()
         collector.stop()
         if server:
             server.shutdown()
@@ -974,6 +1016,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        saver.stop()
         collector.stop()
         if server:
             server.server_close()

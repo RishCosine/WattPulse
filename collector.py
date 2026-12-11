@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -38,6 +39,7 @@ class PowerCollector:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._helper_proc: Optional[subprocess.Popen] = None
+        self._helper_stderr: "deque[str]" = deque(maxlen=20)
         self._helper_mode: str = "init"
         self._gpu_mode: str = "init"
         self._nvml = NvmlReader()
@@ -99,7 +101,8 @@ class PowerCollector:
         now = time.monotonic()
         cached = self._health_cache
         if cached is not None and (now - cached[0]) < 30.0:
-            return {**cached[1], "paused": self.paused, "cpu_mode": self._helper_mode, "gpu_mode": self._gpu_mode}
+            return {**cached[1], "paused": self.paused, "cpu_mode": self._helper_mode, "gpu_mode": self._gpu_mode,
+                    "gpu_power_source": self._nvml.power_source}
         health = self._compute_health()
         self._health_cache = (now, health)
         return health
@@ -118,6 +121,7 @@ class PowerCollector:
             "sample_count": db_info["sample_count"],
             "cpu_mode": self._helper_mode,
             "gpu_mode": self._gpu_mode,
+            "gpu_power_source": self._nvml.power_source,
             "paused": self.paused,
             "data_dir": str(DATA_DIR),
             "last_backup": backups[0]["created_at"] if backups else None,
@@ -158,7 +162,7 @@ class PowerCollector:
             self._helper_mode = "powershell-fallback"
 
         try:
-            return subprocess.Popen(
+            proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -169,10 +173,25 @@ class PowerCollector:
         except Exception as exc:
             self.last_error = f"Failed to start CPU sensor helper: {exc}"
             return None
+        # Drain stderr continuously. Left unread, a chatty helper fills the pipe and blocks on its
+        # next write, which stalls stdout and therefore every reading.
+        self._helper_stderr = deque(maxlen=20)
+        threading.Thread(target=self._drain_stderr, args=(proc, self._helper_stderr), daemon=True).start()
+        return proc
+
+    @staticmethod
+    def _drain_stderr(proc: subprocess.Popen, sink: "deque[str]") -> None:
+        try:
+            for line in proc.stderr:  # type: ignore[union-attr]
+                line = line.strip()
+                if line:
+                    sink.append(line)
+        except Exception:
+            pass
 
     def _run_loop(self) -> None:
         last_ts = time.monotonic()
-        daily_backup_checked = False
+        backup_checked_day = ""  # one check per calendar day, not once per tracker start
 
         while not self._stop_event.is_set():
             if self._helper_proc is None or self._helper_proc.poll() is not None:
@@ -183,14 +202,11 @@ class PowerCollector:
 
             line = self._helper_proc.stdout.readline() if self._helper_proc.stdout else ""
             if not line:
-                err = ""
-                if self._helper_proc and self._helper_proc.stderr:
-                    try:
-                        err = self._helper_proc.stderr.read().strip()
-                    except Exception:
-                        pass
-                if err:
-                    self.last_error = err
+                # Helper ended (stdout closed). Report its last error lines, and make sure it is
+                # gone so the next pass starts a fresh one instead of reading a dead pipe.
+                if self._helper_stderr:
+                    self.last_error = " | ".join(list(self._helper_stderr)[-3:])
+                self._terminate_helper()
                 time.sleep(2)
                 continue
 
@@ -216,11 +232,16 @@ class PowerCollector:
             cpu_load = cpu_data.get("cpu_load_pct")
             gpu_w, gpu_util, gpu_pstate, gpu_pid_scores, gpu_mode = self._nvml.read_gpu()
             self._gpu_mode = gpu_mode
+            gpu_source = self._nvml.power_source
 
             elapsed = min(max(1.0, now_mono - last_ts), self.interval_s * 3.0)
             last_ts = now_mono
 
             hw_cfg = self.config.get("hardware", {})
+            gpu_reported_w = gpu_w
+            if gpu_source == "estimated":
+                # No real power sensor: apply the user's correction, measured against a wall meter.
+                gpu_w = max(0.0, gpu_w - float(hw_cfg.get("gpu_correction_watts", 0.0) or 0.0))
             wall_w, overhead_w, psu_eff = estimate_wall_watts(cpu_w, gpu_w, hw_cfg)
 
             apps: List[Dict[str, Any]] = []
@@ -259,6 +280,8 @@ class PowerCollector:
                 "cpu_w": round(cpu_w, 2),
                 "cpu_load_pct": cpu_load,
                 "gpu_w": round(gpu_w, 2),
+                "gpu_reported_w": round(gpu_reported_w, 2),
+                "gpu_power_source": gpu_source,
                 "overhead_w": overhead_w,
                 "psu_eff": psu_eff,
                 "wall_w": wall_w,
@@ -268,8 +291,9 @@ class PowerCollector:
             self.latest_apps = apps
             self.last_error = None
 
-            if not daily_backup_checked:
-                daily_backup_checked = True
+            today = now_dt.strftime("%Y-%m-%d")
+            if backup_checked_day != today:
+                backup_checked_day = today
                 try:
                     maybe_create_daily_backup()
                 except Exception:

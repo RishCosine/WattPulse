@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Path $stageDir, "$stageDir\bin", "$stageDir\web", 
 
 $rootFiles = @(
     "tracker.py", "collector.py", "db.py", "tariff.py", "tnb_tariff.py",
-    "process_monitor.py", "config.json", "README.md", "LICENSE", "NOTICE", "SECURITY.md",
+    "process_monitor.py", "power_saver.py", "config.json", "README.md", "LICENSE", "NOTICE", "SECURITY.md",
     "Install-WattPulse.bat", "Uninstall-WattPulse.bat"
 )
 foreach ($f in $rootFiles) {

@@ -56,7 +56,21 @@ Switch between 16 built-in utility presets or define custom Flat, Time-of-Use, o
 - **Zero-Data-Loss Storage:** Saves your SQLite WAL database, config, and daily snapshots outside the app folder in **`%LOCALAPPDATA%\WattPulse\`**, with startup integrity verification (`PRAGMA quick_check`) and automatic `pre-import` / `pre-restore` safety backups.
 - **Global & Custom Tariff Engine:** Built-in presets for Malaysia (TNB RP4 tiers & ToU, Sabah SESB, Sarawak SEB), Singapore (SP Group), Indonesia (PLN), Thailand (MEA/PEA), Philippines (Meralco), US, UK, EU, Australia, and Japan—plus full **Custom / Special Case** support (any currency, Flat / ToU / Tiered blocks, surcharges, tax %, and fixed monthly fees).
 - **Detail Mode:** Attributes dynamic CPU & GPU watts to running apps, games, browsers, and `System & Idle` in hourly SQLite rollups (`app_hourly`).
+- **Auto Power Saver (1.4.0):** One switch in the top bar. After a set idle time (default 5 min) with no keyboard/mouse input and no remote-desktop session streaming, WattPulse moves Windows to the **Power saver** plan, and back to your own plan the moment you return or connect. The PC never sleeps, and USB and Wi-Fi stay powered, so remote tools (StarDesk, AnyDesk, TeamViewer, RustDesk, Parsec, Sunshine, Chrome Remote Desktop, RDP) stay connected.
+- **Honest GPU Readings (1.4.0):** Some graphics cards have no power sensor. WattPulse now detects this, marks the GPU figure **est.**, and offers a **GPU power correction** in Tariff & Hardware.
 - **Desktop Menu Bar & Customization:** Native top menu (`WattPulse` | `Workspace` | `View` | `Data` | `Help`) with UI scaling (`85%`–`130%`), content width presets, 4 themes (`Dark`, `Light`, `Match Windows`, and `Glass`, a translucent Apple-style theme that follows Windows light/dark and turns solid when Windows asks for reduced transparency), collapsible sidebar, and 1-click Import/Export.
+
+---
+
+## What's New in 1.4.0
+
+- **Auto Power Saver switch** at the top of the dashboard (see Key Highlights). Help › About WattPulse shows its state, any remote apps it sees, and its recent switches. Turning it off, or closing WattPulse, restores your normal power plan.
+- **Estimated GPU power is labelled.** When the NVIDIA driver reports GPU power as *Not Supported* and only offers its power-sample buffer, the GPU row shows **est.**, About shows the sensor type, and a new **GPU power correction (W)** setting is subtracted from those estimates (new samples only; history is unchanged).
+- **Fixes**
+  - Daily backups are now made every day. Before, a tracker left running for days made only one, at startup.
+  - The CPU sensor helper's error output is read continuously, so a helper that writes many errors can no longer stall readings or hang the tracker.
+  - Database connections close after each use instead of waiting for garbage collection.
+  - `config.json` saved with a UTF-8 BOM (Notepad, Windows PowerShell 5) no longer stops the tracker from starting.
 
 ---
 
@@ -195,6 +209,8 @@ python tracker.py repair-duplicates             # apply it (makes a pre-repair b
 - **PowerShell complains about execution policy:** Use `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1` (handled automatically by `Install-WattPulse.bat`).
 - **Port `8765` is already in use:** Change `"dashboard_port"` in `%LOCALAPPDATA%\WattPulse\config.json` and restart the `PCWattageTracker` task.
 - **kWh or cost looks several times too high (versions before 1.3.0):** older builds could start more than one tracker, and each one recorded the full wall energy. 1.3.0 prevents this. To fix history already recorded, close WattPulse (tray icon > Exit), then run `python tracker.py repair-duplicates`. It saves a `pre-repair-…` backup first, which you can restore from **Data & Backups**.
+- **GPU shows `est.` and seems too high at idle (~50 W on an RTX 4060):** the card has no power sensor, so the driver's figure is an estimate that can sit near-flat whatever the load. With the PC idle, compare WattPulse's wall draw to a plug-in power meter and enter the difference as **GPU power correction (W)** in Tariff & Hardware.
+- **Auto Power Saver shows "Needs attention":** changing the Power saver plan's settings needs the tracker to run elevated, which the installer's `PCWattageTracker` task does. Hover the switch for the exact error.
 - **Non-NVIDIA GPU (AMD / Intel):** WattPulse gracefully falls back to `0 W` for NVML GPU power if no NVIDIA GPU is present while continuing to log CPU and system power.
 
 ---

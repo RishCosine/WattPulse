@@ -147,6 +147,10 @@ class NvmlReader:
         self._available = False
         self._last_proc_ts = 0
         self._cached_proc_gpu: Dict[int, Tuple[float, float]] = {}  # pid -> (score, timestamp)
+        # Where gpu_w came from: "sensor" (driver power reading), "estimated" (only the driver's
+        # power-sample buffer, used on cards without a power sensor, e.g. some RTX 4060 boards,
+        # where it sits near-flat regardless of load), or "none".
+        self.power_source: str = "none"
         self._init_nvml()
 
     def _init_nvml(self) -> None:
@@ -179,7 +183,7 @@ class NvmlReader:
     def read_gpu(self) -> Tuple[float, Optional[float], Optional[str], Dict[int, float], str]:
         """Return (gpu_w, gpu_util_pct, pstate, {pid: gpu_score}, mode)."""
         if not self._available or self._nvml is None:
-            gpu_w, util, pstate = _fallback_nvidia_smi()
+            gpu_w, util, pstate, self.power_source = _fallback_nvidia_smi()
             return gpu_w, util, pstate, {}, "nvidia-smi"
 
         gpu_w = 0.0
@@ -190,8 +194,10 @@ class NvmlReader:
         try:
             # 1. Power via nvmlDeviceGetPowerUsage or nvmlDeviceGetSamples (type 0 = TOTAL_POWER)
             pw = ctypes.c_uint()
+            source = "none"
             if self._nvml.nvmlDeviceGetPowerUsage(self._handle, ctypes.byref(pw)) == 0 and pw.value > 0:
                 gpu_w = pw.value / 1000.0
+                source = "sensor"
             else:
                 val_type = ctypes.c_int()
                 count = ctypes.c_uint(0)
@@ -208,6 +214,8 @@ class NvmlReader:
                         vals = [arr[i].sampleValue.uiVal / 1000.0 for i in range(count.value) if arr[i].sampleValue.uiVal > 0]
                         if vals:
                             gpu_w = sum(vals) / len(vals)
+                            source = "estimated"
+            self.power_source = source
 
             # 2. Utilization
             util = _NvmlUtilization()
@@ -263,11 +271,12 @@ class NvmlReader:
 
             return round(gpu_w, 2), gpu_util, pstate, pid_scores, "nvml"
         except Exception:
-            fb_w, fb_u, fb_p = _fallback_nvidia_smi()
+            fb_w, fb_u, fb_p, self.power_source = _fallback_nvidia_smi()
             return fb_w, fb_u, fb_p, {}, "nvidia-smi"
 
 
-def _fallback_nvidia_smi() -> Tuple[float, Optional[float], Optional[str]]:
+def _fallback_nvidia_smi() -> Tuple[float, Optional[float], Optional[str], str]:
+    """Return (gpu_w, util, pstate, power_source) like NvmlReader.power_source."""
     gpu_w = 0.0
     gpu_util = None
     pstate = None
@@ -283,9 +292,10 @@ def _fallback_nvidia_smi() -> Tuple[float, Optional[float], Optional[str]]:
             if len(parts) >= 2 and parts[1] not in ("", "[N/A]"):
                 gpu_util = float(parts[1])
             if len(parts) >= 3 and parts[2] not in ("", "[N/A]"):
-                return float(parts[2]), gpu_util, pstate
+                return float(parts[2]), gpu_util, pstate, "sensor"
     except Exception:
         pass
+    source = "none"
     try:
         res_p = subprocess.run(
             ["nvidia-smi", "-q", "-d", "POWER"],
@@ -295,9 +305,10 @@ def _fallback_nvidia_smi() -> Tuple[float, Optional[float], Optional[str]]:
             m = re.search(r"Avg\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*W", res_p.stdout)
             if m:
                 gpu_w = float(m.group(1))
+                source = "estimated"  # power-sample average: same source as NVML samples
     except Exception:
         pass
-    return gpu_w, gpu_util, pstate
+    return gpu_w, gpu_util, pstate, source
 
 
 # --- Win32 Process Enumeration & Memory Helpers ---
