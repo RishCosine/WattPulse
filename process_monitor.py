@@ -151,7 +151,21 @@ class NvmlReader:
         # power-sample buffer, used on cards without a power sensor, e.g. some RTX 4060 boards,
         # where it sits near-flat regardless of load), or "none".
         self.power_source: str = "none"
+        self.default_power_limit_w: Optional[float] = None  # board TDP, used to size idle estimates
         self._init_nvml()
+        self._read_power_limit()
+
+    def _read_power_limit(self) -> None:
+        if not self._available or self._nvml is None:
+            return
+        for fn in ("nvmlDeviceGetPowerManagementDefaultLimit", "nvmlDeviceGetEnforcedPowerLimit"):
+            try:
+                mw = ctypes.c_uint()
+                if getattr(self._nvml, fn)(self._handle, ctypes.byref(mw)) == 0 and mw.value > 0:
+                    self.default_power_limit_w = mw.value / 1000.0
+                    return
+            except Exception:
+                pass
 
     def _init_nvml(self) -> None:
         for dll_path in (

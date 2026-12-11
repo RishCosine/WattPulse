@@ -481,6 +481,18 @@ def import_backup_db(raw_bytes: bytes, mode: str = "merge", db_path: Path = DB_P
         tmp_path.unlink(missing_ok=True)
 
 
+def get_min_gpu_w_in_pstate(pstate: str = "P8", days: int = 30, db_path: Path = DB_PATH) -> Optional[float]:
+    """Lowest recorded GPU watts in a power state, used to seed the sensorless-GPU idle floor."""
+    if not db_path.exists():
+        return None
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT MIN(gpu_w) FROM samples WHERE gpu_pstate = ? AND gpu_w > 0 AND epoch >= ?",
+            (pstate, (datetime.now() - timedelta(days=days)).timestamp()),
+        ).fetchone()
+    return float(row[0]) if row and row[0] is not None else None
+
+
 def insert_sample_and_apps(
     ts: datetime,
     interval_s: float,

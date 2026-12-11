@@ -10,11 +10,12 @@ import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from db import (
     DATA_DIR,
     get_db_stats,
+    get_min_gpu_w_in_pstate,
     insert_sample_and_apps,
     list_backups,
     maintain_db,
@@ -24,6 +25,63 @@ from process_monitor import NvmlReader, ProcessMonitor, get_process_ram_mb, trim
 from tariff import estimate_wall_watts
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+class GpuEstimateCorrector:
+    """Automatic correction for GPUs without a power sensor.
+
+    On such cards the driver's power-sample estimate tracks load but rides on a fixed floor that
+    is far above real idle draw (an RTX 4060 reads ~52 W in P8, where real boards use ~8-10 W).
+    The floor is learned as the lowest estimate seen in P8 (the deepest idle state) and shifted
+    down to a typical idle figure of 8 % of the board's default power limit. Load changes are kept.
+    A manual correction (hardware.gpu_correction_watts > 0), measured with a wall meter, wins.
+    """
+
+    IDLE_SHARE_OF_TDP = 0.08
+    FALLBACK_IDLE_W = 10.0
+
+    def __init__(self, power_limit_w: Optional[float]) -> None:
+        self._path = DATA_DIR / "gpu_estimate.json"
+        self.idle_ref_w = (
+            max(5.0, min(40.0, power_limit_w * self.IDLE_SHARE_OF_TDP)) if power_limit_w else self.FALLBACK_IDLE_W
+        )
+        self.floor_w: Optional[float] = self._load()
+        if self.floor_w is None:
+            # First run: seed from history. Samples written before this file existed are the
+            # driver's uncorrected estimates, so their P8 minimum is the floor.
+            try:
+                seed = get_min_gpu_w_in_pstate("P8")
+                if seed and seed > self.idle_ref_w:
+                    self.floor_w = round(seed, 2)
+                    self._save()
+            except Exception:
+                pass
+
+    def _load(self) -> Optional[float]:
+        try:
+            v = json.loads(self._path.read_text(encoding="utf-8")).get("p8_floor_w")
+            return float(v) if v and float(v) > 0 else None
+        except Exception:
+            return None
+
+    def _save(self) -> None:
+        try:
+            self._path.write_text(json.dumps({"p8_floor_w": self.floor_w, "idle_ref_w": self.idle_ref_w}), encoding="utf-8")
+        except Exception:
+            pass
+
+    def observe(self, raw_w: float, pstate: Optional[str]) -> None:
+        if pstate == "P8" and raw_w > 0 and (self.floor_w is None or raw_w < self.floor_w - 0.05):
+            self.floor_w = round(raw_w, 2)
+            self._save()
+
+    def correction(self, manual_w: float) -> Tuple[float, str]:
+        """Return (watts to subtract, mode) where mode is manual, auto or learning."""
+        if manual_w > 0:
+            return manual_w, "manual"
+        if self.floor_w is None:
+            return 0.0, "learning"  # no P8 reading yet; leave the estimate as is
+        return max(0.0, self.floor_w - self.idle_ref_w), "auto"
 
 
 class PowerCollector:
@@ -43,6 +101,7 @@ class PowerCollector:
         self._helper_mode: str = "init"
         self._gpu_mode: str = "init"
         self._nvml = NvmlReader()
+        self._gpu_corr = GpuEstimateCorrector(self._nvml.default_power_limit_w)
         self._proc_mon = ProcessMonitor()
 
         self.paused: bool = False
@@ -239,9 +298,14 @@ class PowerCollector:
 
             hw_cfg = self.config.get("hardware", {})
             gpu_reported_w = gpu_w
+            gpu_corr_w, gpu_corr_mode = 0.0, "none"
             if gpu_source == "estimated":
-                # No real power sensor: apply the user's correction, measured against a wall meter.
-                gpu_w = max(0.0, gpu_w - float(hw_cfg.get("gpu_correction_watts", 0.0) or 0.0))
+                # No real power sensor: learn the idle floor, then subtract the manual or automatic correction.
+                self._gpu_corr.observe(gpu_w, gpu_pstate)
+                gpu_corr_w, gpu_corr_mode = self._gpu_corr.correction(
+                    float(hw_cfg.get("gpu_correction_watts", 0.0) or 0.0)
+                )
+                gpu_w = max(0.0, gpu_w - gpu_corr_w)
             wall_w, overhead_w, psu_eff = estimate_wall_watts(cpu_w, gpu_w, hw_cfg)
 
             apps: List[Dict[str, Any]] = []
@@ -282,6 +346,9 @@ class PowerCollector:
                 "gpu_w": round(gpu_w, 2),
                 "gpu_reported_w": round(gpu_reported_w, 2),
                 "gpu_power_source": gpu_source,
+                "gpu_correction_w": round(gpu_corr_w, 2),
+                "gpu_correction_mode": gpu_corr_mode,
+                "gpu_idle_ref_w": round(self._gpu_corr.idle_ref_w, 1),
                 "overhead_w": overhead_w,
                 "psu_eff": psu_eff,
                 "wall_w": wall_w,

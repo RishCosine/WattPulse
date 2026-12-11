@@ -1047,7 +1047,7 @@
                 <div class="field"><label for="cfgPsuEff">Fixed PSU efficiency (0.50–0.99)</label><input type="number" step="0.01" min="0.5" max="0.99" id="cfgPsuEff" inputmode="decimal" /><span class="hint">Used only when the rating is "Fixed".</span></div>
                 <div class="field"><label for="cfgOverhead">Base system overhead (W)</label><input type="number" step="1" min="0" max="150" id="cfgOverhead" inputmode="numeric" /><span class="hint">Motherboard, RAM, drives and fans.</span></div>
                 <div class="field"><label for="cfgCalMult">Calibration multiplier</label><input type="number" step="0.01" min="0.5" max="1.5" id="cfgCalMult" inputmode="decimal" /></div>
-                <div class="field"><label for="cfgGpuCorr">GPU power correction (W)</label><input type="number" step="1" min="0" max="300" id="cfgGpuCorr" inputmode="numeric" /><span class="hint" id="cfgGpuCorrHint">Subtracted from the GPU reading only when the card has no power sensor and the driver's figure is an estimate.</span></div>
+                <div class="field"><label for="cfgGpuCorr">GPU power correction (W, 0 = automatic)</label><input type="number" step="1" min="0" max="300" id="cfgGpuCorr" inputmode="numeric" /><span class="hint" id="cfgGpuCorrHint">Subtracted from the GPU reading only when the card has no power sensor and the driver's figure is an estimate.</span></div>
                 <div class="field"><label for="cfgInterval">Sample every (seconds)</label><input type="number" min="2" max="300" id="cfgInterval" inputmode="numeric" /><span class="hint">Higher values use less CPU. 10–30 s is plenty for billing.</span></div>
                 <div class="field">
                   <label for="cfgDetailMode">Per-app tracking</label>
@@ -1619,14 +1619,17 @@
     $("liveCpu").textContent = has ? watts(cpu) : "-- W";
     $("liveCpuSub").textContent = L.cpu_load_pct != null ? `${L.cpu_load_pct}% load` : "--";
     const gpuEst = L.gpu_power_source === "estimated";
-    const gpuCorr = Number(d.hardware?.gpu_correction_watts || 0);
+    const gpuCorr = Number(L.gpu_correction_w || 0);
+    const gpuCorrMode = L.gpu_correction_mode;
     $("liveGpu").textContent = has ? watts(gpu) : "-- W";
     $("liveGpuSub").textContent = L.gpu_pstate ? `${L.gpu_pstate}, ${L.gpu_util ?? "--"}% busy` : "no NVIDIA GPU";
     const estTag = $("liveGpuEst");
     estTag.hidden = !gpuEst;
     estTag.title = gpuEst
-      ? `Estimated: this graphics card has no power sensor, so the driver only gives a rough figure (${num(L.gpu_reported_w ?? gpu, 1)} W)` +
-        (gpuCorr > 0 ? `, minus your ${num(gpuCorr, 0)} W correction.` : ". It can read far too high at idle. Set a GPU power correction in Tariff & Hardware, ideally checked with a wall power meter.")
+      ? `Estimated: this graphics card has no power sensor. The driver's figure (${num(L.gpu_reported_w ?? gpu, 1)} W) sits on a fixed floor far above real idle draw. ` +
+        (gpuCorrMode === "manual" ? `Your manual correction of ${num(gpuCorr, 0)} W is subtracted.`
+          : gpuCorrMode === "auto" ? `WattPulse subtracts ${num(gpuCorr, 1)} W so idle reads about ${num(L.gpu_idle_ref_w || 0, 0)} W (typical for this card). For an exact figure, measure at the wall and set a manual correction.`
+          : "WattPulse is still learning the idle floor; it needs a moment with the GPU fully idle.")
       : "";
     $("liveLoss").textContent = has ? watts(loss) : "-- W";
     $("liveEffSub").textContent = L.psu_eff ? `PSU ${num(L.psu_eff * 100, 1)}% efficient` : "--";
@@ -1685,7 +1688,7 @@
     $("cfgGpuCorr").value = hw.gpu_correction_watts ?? 0;
     const gpuSrc = (d.health || {}).gpu_power_source;
     $("cfgGpuCorrHint").textContent = gpuSrc === "estimated"
-      ? "Your card has no power sensor, so its GPU watts are an estimate. With the PC idle, compare WattPulse's wall draw to a plug-in power meter and enter the difference here."
+      ? "Your card has no power sensor. At 0, WattPulse corrects the driver's estimate automatically so idle reads like a typical card. For an exact figure, compare WattPulse's idle wall draw to a plug-in power meter and enter your own correction here."
       : "Only used when a card has no power sensor. Your GPU reports real power, so leave this at 0.";
     $("cfgInterval").value = d.config?.poll_interval_seconds ?? 10;
     $("cfgDetailMode").value = String(d.config?.detail_mode_enabled !== false);

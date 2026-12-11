@@ -65,7 +65,7 @@ Switch between 16 built-in utility presets or define custom Flat, Time-of-Use, o
 ## What's New in 1.4.0
 
 - **Auto Power Saver switch** at the top of the dashboard (see Key Highlights). Help › About WattPulse shows its state, any remote apps it sees, and its recent switches. Turning it off, or closing WattPulse, restores your normal power plan.
-- **Estimated GPU power is labelled.** When the NVIDIA driver reports GPU power as *Not Supported* and only offers its power-sample buffer, the GPU row shows **est.**, About shows the sensor type, and a new **GPU power correction (W)** setting is subtracted from those estimates (new samples only; history is unchanged).
+- **Estimated GPU power is labelled.** When the NVIDIA driver reports GPU power as *Not Supported* and only offers its power-sample buffer, the GPU row shows **est.**, About shows the sensor type, and the estimate is corrected automatically. The driver's figure follows load but sits on a fixed floor (~52 W on an RTX 4060, whose real idle is ~8–10 W). WattPulse learns that floor from the card's deepest idle state (P8) and shifts it down to about 8 % of the board's power limit, keeping load changes. A manual **GPU power correction (W)**, measured with a wall meter, replaces the automatic one (new samples only; history is unchanged).
 - **Fixes**
   - Daily backups are now made every day. Before, a tracker left running for days made only one, at startup.
   - The CPU sensor helper's error output is read continuously, so a helper that writes many errors can no longer stall readings or hang the tracker.
@@ -209,7 +209,7 @@ python tracker.py repair-duplicates             # apply it (makes a pre-repair b
 - **PowerShell complains about execution policy:** Use `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_autostart.ps1` (handled automatically by `Install-WattPulse.bat`).
 - **Port `8765` is already in use:** Change `"dashboard_port"` in `%LOCALAPPDATA%\WattPulse\config.json` and restart the `PCWattageTracker` task.
 - **kWh or cost looks several times too high (versions before 1.3.0):** older builds could start more than one tracker, and each one recorded the full wall energy. 1.3.0 prevents this. To fix history already recorded, close WattPulse (tray icon > Exit), then run `python tracker.py repair-duplicates`. It saves a `pre-repair-…` backup first, which you can restore from **Data & Backups**.
-- **GPU shows `est.` and seems too high at idle (~50 W on an RTX 4060):** the card has no power sensor, so the driver's figure is an estimate that can sit near-flat whatever the load. With the PC idle, compare WattPulse's wall draw to a plug-in power meter and enter the difference as **GPU power correction (W)** in Tariff & Hardware.
+- **GPU shows `est.` and seems too high at idle (~50 W on an RTX 4060):** the card has no power sensor, so the driver's figure is an estimate that can sit near-flat whatever the load. From 1.4.0 WattPulse corrects this automatically (hover **est.** to see the amount). For an exact figure, compare WattPulse's idle wall draw to a plug-in power meter and enter your own **GPU power correction (W)** in Tariff & Hardware.
 - **Auto Power Saver shows "Needs attention":** changing the Power saver plan's settings needs the tracker to run elevated, which the installer's `PCWattageTracker` task does. Hover the switch for the exact error.
 - **Non-NVIDIA GPU (AMD / Intel):** WattPulse gracefully falls back to `0 W` for NVML GPU power if no NVIDIA GPU is present while continuing to log CPU and system power.
 
